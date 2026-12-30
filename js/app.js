@@ -17,7 +17,8 @@ const ctx = {
   render,
   openCalendar,
   openGenealogy,
-  triggerRestoreBackup
+  triggerRestoreBackup,
+  openPasteRestoreModal
 };
 
 function applyTheme() {
@@ -56,6 +57,74 @@ function render() {
   }
 }
 
+function confirmAndRestoreText(text, sourceLabel) {
+  const summary = Storage.inspectBackupJson(text);
+  openModal({
+    icon: 'upload',
+    title: 'Xác nhận khôi phục dữ liệu',
+    subtitle: summary.exportedAt ? `Bản sao lưu lúc ${summary.exportedAt}` : sourceLabel,
+    bodyHtml: `
+      <div class="almanac-block" style="margin-bottom:0;font-size:13.5px;line-height:1.6">
+        ${summary.clanTitle ? `<strong>Dòng họ:</strong> ${esc(summary.clanTitle)}<br/>` : ''}
+        <strong>Thành viên gia phả:</strong> ${summary.members}<br/>
+        <strong>Ảnh đại diện đính kèm:</strong> ${summary.avatars}<br/>
+        <strong>Ghi chú cá nhân:</strong> ${summary.notes}<br/><br/>
+        <span style="color:var(--muted);font-size:12px">Dữ liệu hiện tại trên thiết bị này sẽ được thay thế bằng bản sao lưu này. Gemini API Key được giữ nguyên.</span>
+      </div>
+    `,
+    footerButtons: [
+      { label: 'Hủy' },
+      {
+        label: 'Khôi phục ngay',
+        variant: 'primary',
+        async onClick({ close }) {
+          try {
+            const res = await Storage.restoreBackupJson(text);
+            ctx.state = res.state;
+            applyTheme();
+            close();
+            render();
+            toast(`Đã khôi phục ${res.summary.members} thành viên & ${res.summary.avatars} ảnh đại diện!`);
+          } catch (e) {
+            toast('Lỗi khôi phục: ' + (e?.message || e));
+          }
+        }
+      }
+    ]
+  });
+}
+
+function openPasteRestoreModal() {
+  openModal({
+    icon: 'upload',
+    title: 'Dán dữ liệu sao lưu (JSON)',
+    subtitle: 'Dùng khi sao chép từ nút "Sao chép mã sao lưu" trên app Android',
+    bodyHtml: `
+      <div class="form-group" style="margin-bottom:0">
+        <label class="form-label">Dán toàn bộ nội dung JSON sao lưu vào đây</label>
+        <textarea class="textarea" id="paste-bak-json" style="min-height:160px;font-family:monospace;font-size:12.5px" placeholder='{"app": "LichAm", "data": {...}}'></textarea>
+      </div>
+    `,
+    footerButtons: [
+      { label: 'Hủy' },
+      {
+        label: 'Kiểm tra & Khôi phục',
+        variant: 'primary',
+        onClick({ close, body }) {
+          const text = body.querySelector('#paste-bak-json').value.trim();
+          if (!text) { toast('Vui lòng dán nội dung JSON sao lưu'); return; }
+          try {
+            close();
+            confirmAndRestoreText(text, 'Dữ liệu dán trực tiếp');
+          } catch (err) {
+            toast('Dữ liệu JSON không hợp lệ: ' + (err?.message || err));
+          }
+        }
+      }
+    ]
+  });
+}
+
 function triggerRestoreBackup() {
   const input = document.getElementById('file-restore-json');
   input.value = '';
@@ -64,40 +133,7 @@ function triggerRestoreBackup() {
     if (!file) return;
     try {
       const text = await Storage.readBackupFileText(file);
-      const summary = Storage.inspectBackupJson(text);
-      openModal({
-        icon: 'upload',
-        title: 'Xác nhận khôi phục dữ liệu',
-        subtitle: summary.exportedAt ? `Bản sao lưu lúc ${summary.exportedAt}` : file.name,
-        bodyHtml: `
-          <div class="almanac-block" style="margin-bottom:0;font-size:13.5px;line-height:1.6">
-            ${summary.clanTitle ? `<strong>Dòng họ:</strong> ${esc(summary.clanTitle)}<br/>` : ''}
-            <strong>Thành viên gia phả:</strong> ${summary.members}<br/>
-            <strong>Ảnh đại diện đính kèm:</strong> ${summary.avatars}<br/>
-            <strong>Ghi chú cá nhân:</strong> ${summary.notes}<br/><br/>
-            <span style="color:var(--muted);font-size:12px">Dữ liệu hiện tại trên thiết bị này sẽ được thay thế bằng bản sao lưu này. Gemini API Key được giữ nguyên.</span>
-          </div>
-        `,
-        footerButtons: [
-          { label: 'Hủy' },
-          {
-            label: 'Khôi phục ngay',
-            variant: 'primary',
-            async onClick({ close }) {
-              try {
-                const res = await Storage.restoreBackupJson(text);
-                ctx.state = res.state;
-                applyTheme();
-                close();
-                render();
-                toast(`Đã khôi phục ${res.summary.members} thành viên & ${res.summary.avatars} ảnh đại diện!`);
-              } catch (e) {
-                toast('Lỗi khôi phục: ' + (e?.message || e));
-              }
-            }
-          }
-        ]
-      });
+      confirmAndRestoreText(text, file.name);
     } catch (err) {
       openModal({
         icon: 'warning',
@@ -106,10 +142,19 @@ function triggerRestoreBackup() {
         bodyHtml: `
           <div class="almanac-block" style="margin-bottom:0;font-size:13px;line-height:1.55">
             <strong>Chi tiết lỗi:</strong><br/>
-            ${esc(err?.message || String(err))}<br/><br/>
-            <span style="color:var(--muted);font-size:12px">Gợi ý: Hãy cập nhật app Android lên bản mới nhất rồi xuất lại file <code>.json</code> từ mục <strong>Menu ☰ → Sao lưu / Khôi phục</strong>.</span>
+            ${esc(err?.message || String(err))}
           </div>
-        `
+        `,
+        footerButtons: [
+          {
+            label: 'Dán mã JSON trực tiếp',
+            variant: 'primary',
+            onClick({ close }) {
+              close();
+              openPasteRestoreModal();
+            }
+          }
+        ]
       });
     }
   };

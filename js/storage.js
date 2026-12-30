@@ -319,25 +319,52 @@ export function exportBackupJson(state) {
 
 export async function readBackupFileText(file) {
   if (!file) throw new Error('Không có file được chọn');
-  if (file.size === 0) {
-    throw new Error('File rỗng (0 byte). Nếu file nằm trên iCloud/Drive/Zalo, hãy tải về máy trước khi chọn.');
-  }
-  let buf;
+
+  // Note: Do NOT reject on file.size === 0 upfront! Some Android/iOS ContentProviders
+  // (Zalo, Drive, Mi File Manager) report File.size === 0 even when bytes ARE readable.
+  let text = '';
+
+  // Method 1: arrayBuffer() with UTF-8 / UTF-16 BOM detection
   if (typeof file.arrayBuffer === 'function') {
-    buf = await file.arrayBuffer();
-  } else {
-    buf = await new Promise((resolve, reject) => {
-      const r = new FileReader();
-      r.onload = () => resolve(r.result);
-      r.onerror = () => reject(r.error || new Error('Không đọc được nội dung file'));
-      r.readAsArrayBuffer(file);
-    });
+    try {
+      const buf = await file.arrayBuffer();
+      if (buf && buf.byteLength > 0) {
+        const bytes = new Uint8Array(buf);
+        let encoding = 'utf-8';
+        if (bytes.length >= 2 && bytes[0] === 0xFF && bytes[1] === 0xFE) encoding = 'utf-16le';
+        else if (bytes.length >= 2 && bytes[0] === 0xFE && bytes[1] === 0xFF) encoding = 'utf-16be';
+        text = new TextDecoder(encoding).decode(bytes);
+      }
+    } catch { /* fallback below */ }
   }
-  const bytes = new Uint8Array(buf);
-  let encoding = 'utf-8';
-  if (bytes.length >= 2 && bytes[0] === 0xFF && bytes[1] === 0xFE) encoding = 'utf-16le';
-  else if (bytes.length >= 2 && bytes[0] === 0xFE && bytes[1] === 0xFF) encoding = 'utf-16be';
-  return new TextDecoder(encoding).decode(bytes);
+
+  // Method 2: native file.text()
+  if (!text && typeof file.text === 'function') {
+    try {
+      text = await file.text();
+    } catch { /* fallback below */ }
+  }
+
+  // Method 3: classic FileReader.readAsText()
+  if (!text) {
+    try {
+      text = await new Promise((resolve, reject) => {
+        const r = new FileReader();
+        r.onload = () => resolve(typeof r.result === 'string' ? r.result : '');
+        r.onerror = () => reject(r.error || new Error('FileReader lỗi'));
+        r.readAsText(file, 'UTF-8');
+      });
+    } catch { /* ignore */ }
+  }
+
+  if (!text || !text.replace(/\uFEFF|\u0000/g, '').trim()) {
+    throw new Error(
+      'Trình duyệt chỉ nhận được 0 byte từ file này. ' +
+      'Nguyên nhân thường gặp: file thực sự bị rỗng lúc lưu cũ hoặc chưa tải xong từ Zalo/Drive/iCloud về bộ nhớ máy. ' +
+      'Hãy cập nhật app Android lên v1.6.2 rồi dùng "Chia sẻ file .json" (hoặc "Sao chép mã sao lưu" và dán trực tiếp).'
+    );
+  }
+  return text;
 }
 
 function parseBackupRoot(rawText) {

@@ -13,8 +13,8 @@ import * as Storage from './storage.js';
 import * as Export from './export.js';
 import { ICONS, esc, moonPhaseSvg, openModal, toast } from './ui.js';
 
-export const APP_VERSION_NAME = '1.6.2-pwa';
-export const APP_VERSION_CODE = 43;
+export const APP_VERSION_NAME = '1.6.3-pwa';
+export const APP_VERSION_CODE = 44;
 
 function lunarMonthName(month) {
   if (month === 1) return 'Giêng';
@@ -1011,6 +1011,13 @@ export function createCalendarController(ctx) {
             <div class="menu-card-sub">Nạp trực tiếp file xuất từ điện thoại Android hoặc iPhone</div>
           </div>
         </button>
+        <button type="button" class="menu-card-btn" id="bak-paste">
+          <div class="modal-hdr-icon">${ICONS.edit}</div>
+          <div>
+            <div class="menu-card-title">Dán mã sao lưu (JSON)</div>
+            <div class="menu-card-sub">Dán trực tiếp nội dung từ nút "Sao chép mã sao lưu" trên app Android</div>
+          </div>
+        </button>
       `
     });
     modal.body.querySelector('#bak-export').addEventListener('click', () => {
@@ -1021,6 +1028,10 @@ export function createCalendarController(ctx) {
     modal.body.querySelector('#bak-import').addEventListener('click', () => {
       modal.close();
       ctx.triggerRestoreBackup();
+    });
+    modal.body.querySelector('#bak-paste').addEventListener('click', () => {
+      modal.close();
+      ctx.openPasteRestoreModal();
     });
   }
 
