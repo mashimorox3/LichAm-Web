@@ -8,7 +8,7 @@
 
   <!-- PWA & iOS Safari Full-Screen Support -->
   <link rel="manifest" href="./manifest.webmanifest" />
-  <meta name="theme-color" id="meta-theme-color" content="#1C1426" />
+  <meta name="theme-color" id="meta-theme-color" content="#0B0D12" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="Lịch Âm" />
@@ -24,29 +24,18 @@
   <div id="app" class="app-shell">
     <div id="ios-install-banner" class="ios-install-banner hidden"></div>
     <div id="update-banner" class="update-banner hidden">
-      <span>Đã có bản cập nhật mới cho Lịch Âm &amp; Gia Phả</span>
+      <span>Đã có bản cập nhật mới</span>
       <button type="button" id="btn-reload-sw" class="btn-pill btn-accent-sm">Cập nhật ngay</button>
     </div>
 
     <main id="main-view" class="main-view"></main>
-
-    <nav class="bottom-nav" aria-label="Điều hướng chính">
-      <button type="button" class="nav-btn active" data-tab="calendar">
-        <span class="nav-icon" id="nav-icon-calendar"></span>
-        <span class="nav-label">Lịch Âm</span>
-      </button>
-      <button type="button" class="nav-btn" data-tab="genealogy">
-        <span class="nav-icon" id="nav-icon-genealogy"></span>
-        <span class="nav-label">Gia Phả</span>
-      </button>
-      <button type="button" class="nav-btn" data-tab="notes">
-        <span class="nav-icon" id="nav-icon-notes"></span>
-        <span class="nav-label">Ghi chú &amp; Giỗ</span>
-      </button>
-    </nav>
   </div>
 
-  <!-- Hidden file inputs for backup restore, avatar upload, and AI document/camera scan -->
+  <!-- Slide-in Left Drawer (exact match to Android MainActivity drawer) -->
+  <div id="drawer-dim" class="drawer-dim hidden"></div>
+  <aside id="drawer-panel" class="drawer-panel" aria-label="Menu ứng dụng"></aside>
+
+  <!-- Hidden file inputs -->
   <input type="file" id="file-restore-json" accept=".json,application/json" class="sr-only" />
   <input type="file" id="file-avatar-pick" accept="image/*" class="sr-only" />
   <input type="file" id="file-ai-gallery" accept="image/*" class="sr-only" />

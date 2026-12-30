@@ -1,13 +1,15 @@
 /**
- * Full Professional Genealogy (Gia Phả) UI Controller:
- * - List view (Tất cả / Bên nội / Bên ngoại + collapsible Đời sections + circular portraits)
- * - Interactive Family Tree (Bên nội / Bên ngoại + pinch/zoom/pan + Soi nhánh)
- * - Member Profile modal (exact sibling labels, per-parent child numbering, static Đã ly dị pill, Vợ cũ/Chồng cũ)
- * - Member Edit modal (avatar crop upload, multi-spouse & divorce switches, Xóa hồ sơ safely inside Edit)
- * - Kinship Lookup (Tra cứu xưng hô — full v1.5.1 in-law accuracy)
- * - Trợ lý AI Gia Phả (Live progress box + auto portraitBox face cropping + duplicate-name confirmation)
- * - Excel & Printable PDF Export
+ * 1:1 replica of Android GenealogyActivity.java:
+ * - Full-screen Genealogy screen with ← Back button, Ceremonial Banner, [Excel] [PDF] [AI]
+ * - 4 Horizontal Pill Tabs: Danh sách | Sơ đồ cây | Xưng hô | Tổng quan
+ * - List tab: horizontal filter chips (Bên nội/Bên ngoại/Tất cả bên | Còn sống/Đã khuất + branches),
+ *   side color legend, search pill, collapsible ĐỜI N rows, 2px side-colored member cards
+ * - Tree tab: Bên nội | Bên ngoại only, legend, full-height SVG tree + bottom-left [⊡][+][-][👤] controls
+ * - Kinship tab: inline A/B selectors, 2 result boxes, bloodline path + full table relative to "Tôi"
+ * - Overview tab: 3×2 Statistics grid, Upcoming Gio timeline, Tộc phả & Gia huấn + "Tôi" switcher
+ * - Full v1.6.0 Profile, Edit (with Xóa hồ sơ safely inside), and Gemini AI auto portrait cropping!
  */
+import * as Lunar from './lunar.js';
 import * as Family from './family.js';
 import * as Kinship from './kinship.js';
 import * as Storage from './storage.js';
@@ -17,12 +19,15 @@ import * as Tree from './tree.js';
 import { ICONS, esc, openModal, toast, avatarHtml } from './ui.js';
 
 export function createGenealogyController(ctx) {
-  let subView = 'list'; // 'list' | 'tree'
-  let listSideTab = 'all'; // 'all' | 'noi' | 'ngoai'
-  let treeSideTab = 'noi'; // 'noi' | 'ngoai' (no 'all' on tree)
-  let searchQuery = '';
-  let selectedBranch = '';
-  let focusMemberId = 0;
+  let activeTab = 0; // 0=List, 1=Tree, 2=Kinship, 3=Overview
+  let sideFilter = 'noi'; // noi | ngoai | all
+  let treeSideFilter = 'noi'; // noi | ngoai only
+  let statusFilter = 'all'; // all | alive | deceased
+  let branchFilter = '';
+  let query = '';
+  let highlightMemberId = 0;
+  let kinshipA = 0;
+  let kinshipB = 0;
   const collapsedGens = new Set();
   let activeTreeController = null;
 
@@ -33,305 +38,531 @@ export function createGenealogyController(ctx) {
     }
   }
 
-  function renderGenealogyTab(container) {
+  function renderGenealogyScreen(container) {
     cleanupTree();
     const { members, clan } = ctx.state;
     const sides = Family.computeSides(members, clan.selfId);
     const gens = Family.generations(members);
     const maxGen = Math.max(0, ...[...gens.values()]);
     const gioCount = members.filter(m => m.gioDay > 0 && m.gioMonth > 0).length;
-    const branches = Family.allBranches(members);
 
     container.innerHTML = `
+      <!-- CEREMONIAL HEADER BANNER (1:1 Android) -->
       <section class="clan-banner">
-        <div class="clan-banner-top">
-          <div style="min-width:0;flex:1">
+        <div class="clan-top-row">
+          <button type="button" class="circle-icon-hero" id="btn-gen-back" style="width:36px;height:36px" aria-label="Quay lại">${ICONS.back}</button>
+          <div style="flex:1;min-width:0">
             <h1 class="clan-title">${esc(clan.title || 'Gia phả dòng họ')}</h1>
-            ${clan.desc ? `<div class="clan-sub">${esc(clan.desc)}</div>` : ''}
-            ${clan.origin ? `<div class="clan-sub">Nguyên quán: ${esc(clan.origin)}</div>` : ''}
+            ${clan.desc ? `<div class="clan-desc">${esc(clan.desc)}</div>` : ''}
           </div>
-          <div style="display:flex;gap:6px;flex-shrink:0">
-            <button type="button" class="icon-btn-hero" id="btn-edit-clan" title="Thông tin dòng họ">${ICONS.edit}</button>
-            <button type="button" class="icon-btn-hero" id="btn-gen-menu" title="Menu">${ICONS.menu}</button>
-          </div>
+          <button type="button" class="circle-icon-hero" id="btn-edit-clan" style="width:34px;height:34px;color:var(--hero-gold)" title="Sửa thông tin dòng họ">${ICONS.edit}</button>
         </div>
-        <div class="clan-stats-bar">
-          <div style="font-size:12px;color:var(--hero-sub);font-weight:700">
-            ${members.length} thành viên · ${maxGen} đời · ${gioCount} ngày giỗ
-          </div>
-          <div class="clan-actions-row">
-            <button type="button" class="chip-hero-btn" id="btn-kinship">${ICONS.users} Xưng hô</button>
-            <button type="button" class="chip-hero-btn" id="btn-ai">${ICONS.sparkle} AI</button>
-            <button type="button" class="chip-hero-btn" id="btn-excel">${ICONS.download} Excel</button>
-            <button type="button" class="chip-hero-btn" id="btn-pdf">${ICONS.notes} PDF</button>
-          </div>
+
+        <div class="clan-act-bar">
+          <div class="clan-stats-text">${members.length} thành viên · ${maxGen} đời · ${gioCount} ngày giỗ</div>
+          <button type="button" class="hero-pill-btn" id="btn-excel">${ICONS.download}<span>Excel</span></button>
+          <button type="button" class="hero-pill-btn" id="btn-pdf">${ICONS.notes}<span>PDF</span></button>
+          <button type="button" class="hero-pill-btn gold" id="btn-ai" style="background:rgba(255,215,0,0.22)">${ICONS.sparkle}<span>AI</span></button>
         </div>
       </section>
 
       ${members.length === 0 ? `
         <div class="empty-state">
           <div style="font-size:34px">🌳</div>
-          <h3>Chưa có dữ liệu gia phả trên máy này</h3>
-          <p>Dữ liệu được lưu riêng tư hoàn toàn trên thiết bị của bạn. Bạn có thể nhập ngay file sao lưu <code>.json</code> từ điện thoại Android hoặc bắt đầu tạo thành viên mới.</p>
+          <h3>Chưa có dữ liệu gia phả trên thiết bị này</h3>
+          <p>Dữ liệu được lưu riêng tư 100% cục bộ trên máy của bạn. Hãy nhập ngay file sao lưu <code>.json</code> từ điện thoại Android hoặc thêm thành viên đầu tiên.</p>
           <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap">
             <button type="button" class="btn-pill primary" id="btn-empty-restore">${ICONS.upload} Nhập file sao lưu .json</button>
             <button type="button" class="btn-pill gold" id="btn-empty-add">+ Thêm thành viên đầu tiên</button>
           </div>
         </div>
       ` : `
-        <div class="seg-tabs">
-          <button type="button" class="seg-tab ${subView === 'list' ? 'active' : ''}" data-sub="list">${ICONS.list} Danh sách</button>
-          <button type="button" class="seg-tab ${subView === 'tree' ? 'active' : ''}" data-sub="tree">${ICONS.tree} Sơ đồ cây</button>
+        <!-- 4 MAIN MODE TABS (1:1 Android) -->
+        <div class="gen-tabs-4">
+          <button type="button" class="gen-tab-btn ${activeTab === 0 ? 'active' : ''}" data-gtab="0">Danh sách</button>
+          <button type="button" class="gen-tab-btn ${activeTab === 1 ? 'active' : ''}" data-gtab="1">Sơ đồ cây</button>
+          <button type="button" class="gen-tab-btn ${activeTab === 2 ? 'active' : ''}" data-gtab="2">Xưng hô</button>
+          <button type="button" class="gen-tab-btn ${activeTab === 3 ? 'active' : ''}" data-gtab="3">Tổng quan</button>
         </div>
 
-        <div id="gen-content"></div>
+        <div id="gen-tab-body" style="flex:1;display:flex;flex-direction:column"></div>
       `}
 
-      <button type="button" class="fab" id="btn-fab-add" aria-label="Thêm thành viên">+</button>
+      ${activeTab !== 2 ? '<button type="button" class="fab" id="btn-gen-fab" aria-label="Thêm thành viên">+</button>' : ''}
     `;
 
+    container.querySelector('#btn-gen-back')?.addEventListener('click', () => ctx.openCalendar());
     container.querySelector('#btn-edit-clan')?.addEventListener('click', openClanEditor);
-    container.querySelector('#btn-gen-menu')?.addEventListener('click', () => ctx.calendar.openMainMenu());
-    container.querySelector('#btn-kinship')?.addEventListener('click', openKinshipLookup);
     container.querySelector('#btn-ai')?.addEventListener('click', openAiMenu);
     container.querySelector('#btn-excel')?.addEventListener('click', () => {
       Export.exportExcel(ctx.state);
       toast('Đã xuất file Excel (.xls) 3 trang!');
     });
     container.querySelector('#btn-pdf')?.addEventListener('click', () => {
-      const dark = false;
       const treeData = Tree.buildTreeSvg({
         members: ctx.state.members,
         clan: ctx.state.clan,
-        sideTab: treeSideTab,
-        dark,
+        sideTab: treeSideFilter,
+        dark: false,
         focusId: 0
       });
       Export.openPrintableReport(ctx.state, treeData.svg);
     });
-    container.querySelector('#btn-fab-add')?.addEventListener('click', () => openMemberEditor(null));
+    container.querySelector('#btn-gen-fab')?.addEventListener('click', () => {
+      const preset = activeTab === 1 ? treeSideFilter : (sideFilter === 'all' ? 'noi' : sideFilter);
+      openMemberEditor(null, null, preset);
+    });
     container.querySelector('#btn-empty-restore')?.addEventListener('click', () => ctx.triggerRestoreBackup());
     container.querySelector('#btn-empty-add')?.addEventListener('click', () => openMemberEditor(null));
 
-    container.querySelectorAll('.seg-tab').forEach(btn => {
+    container.querySelectorAll('[data-gtab]').forEach(btn => {
       btn.addEventListener('click', () => {
-        subView = btn.getAttribute('data-sub');
-        renderGenealogyTab(container);
+        activeTab = Number(btn.getAttribute('data-gtab'));
+        renderGenealogyScreen(container);
       });
     });
 
-    const content = container.querySelector('#gen-content');
-    if (content) {
-      if (subView === 'list') renderListView(content, sides, gens, branches);
-      else renderTreeView(content);
+    const body = container.querySelector('#gen-tab-body');
+    if (body) {
+      if (activeTab === 0) renderListTab(body, sides);
+      else if (activeTab === 1) renderTreeTab(body);
+      else if (activeTab === 2) renderKinshipTab(body);
+      else renderOverviewTab(body, sides);
     }
   }
 
-  function renderListView(host, sides, gens, branches) {
-    const { members, clan } = ctx.state;
-    let visible = Family.filterBySide(members, sides, listSideTab);
+  function sideLegendHtml(extraHint = '') {
+    return `
+      <div class="side-legend-row">
+        <span class="legend-item"><i class="legend-dot" style="background:var(--side-noi)"></i>Bên nội</span>
+        <span class="legend-item"><i class="legend-dot" style="background:var(--side-ngoai)"></i>Bên ngoại</span>
+        <span class="legend-item"><i class="legend-dot" style="background:var(--side-both)"></i>Cả hai</span>
+        ${extraHint ? `<span style="color:var(--muted);font-weight:500">· ${esc(extraHint)}</span>` : ''}
+      </div>
+    `;
+  }
 
-    if (selectedBranch) {
-      visible = visible.filter(m => m.branch === selectedBranch);
-    }
-    const q = searchQuery.trim().toLowerCase();
-    if (q) {
-      visible = visible.filter(m =>
-        m.name.toLowerCase().includes(q) ||
-        m.tenHuy.toLowerCase().includes(q) ||
-        m.phapDanh.toLowerCase().includes(q) ||
-        m.hometown.toLowerCase().includes(q) ||
-        m.bio.toLowerCase().includes(q)
-      );
-    }
-
-    // Group by generation
-    const byGen = new Map();
-    for (const m of visible) {
-      const g = gens.get(m.id) || 1;
-      if (!byGen.has(g)) byGen.set(g, []);
-      byGen.get(g).push(m);
-    }
-    const sortedGens = [...byGen.keys()].sort((a, b) => a - b);
-
-    let groupsHtml = '';
-    for (const g of sortedGens) {
-      const list = byGen.get(g);
-      list.sort((a, b) => {
-        const oa = a.order > 0 ? a.order : 9999;
-        const ob = b.order > 0 ? b.order : 9999;
-        if (oa !== ob) return oa - ob;
-        return a.name.localeCompare(b.name, 'vi');
-      });
-      const isCol = collapsedGens.has(g);
-      groupsHtml += `
-        <div class="gen-group ${isCol ? 'collapsed' : ''}" data-gen="${g}">
-          <button type="button" class="gen-header" data-toggle-gen="${g}">
-            <span class="gen-header-left">
-              <span class="gen-chevron">${ICONS.chevronDown}</span>
-              <span>ĐỜI ${g}</span>
-            </span>
-            <span class="badge-pill gold">${list.length} thành viên</span>
-          </button>
-          <div class="gen-body">
-            ${list.map(m => renderMemberCard(m, sides.get(m.id) || m.side)).join('')}
-          </div>
-        </div>
-      `;
-    }
+  // ==================== TAB 1: MEMBER DIRECTORY ====================
+  function renderListTab(host, sides) {
+    const { members } = ctx.state;
+    const branches = Family.allBranches(members);
 
     host.innerHTML = `
-      <div class="side-tabs">
-        <button type="button" class="side-tab ${listSideTab === 'all' ? 'active' : ''}" data-side="all">Tất cả</button>
-        <button type="button" class="side-tab ${listSideTab === 'noi' ? 'active' : ''}" data-side="noi">Bên nội</button>
-        <button type="button" class="side-tab ${listSideTab === 'ngoai' ? 'active' : ''}" data-side="ngoai">Bên ngoại</button>
+      <div class="filter-strip">
+        <button type="button" class="filter-chip ${sideFilter === 'noi' ? 'active' : ''}" data-sf="noi">Bên nội</button>
+        <button type="button" class="filter-chip ${sideFilter === 'ngoai' ? 'active' : ''}" data-sf="ngoai">Bên ngoại</button>
+        <button type="button" class="filter-chip ${sideFilter === 'all' ? 'active' : ''}" data-sf="all">Tất cả bên</button>
+        <div class="filter-sep"></div>
+        <button type="button" class="filter-chip ${statusFilter === 'alive' ? 'active' : ''}" data-st="alive">Còn sống</button>
+        <button type="button" class="filter-chip ${statusFilter === 'deceased' ? 'active' : ''}" data-st="deceased">Đã khuất / Giỗ</button>
+        ${branches.map(b => `<button type="button" class="filter-chip ${branchFilter === b ? 'active' : ''}" data-br="${esc(b)}">Chi: ${esc(b)}</button>`).join('')}
       </div>
 
-      <div class="search-row">
-        <input type="search" class="input" id="gen-search" value="${esc(searchQuery)}" placeholder="Tìm tên, pháp danh, quê quán..." />
-        ${branches.length ? `
-          <select class="select" id="gen-branch" style="max-width:130px">
-            <option value="">Tất cả chi</option>
-            ${branches.map(b => `<option value="${esc(b)}" ${b === selectedBranch ? 'selected' : ''}>${esc(b)}</option>`).join('')}
-          </select>
-        ` : ''}
+      ${sideLegendHtml('Viền ô theo bên')}
+
+      <div class="search-pill-wrap">
+        ${ICONS.search}
+        <input type="search" class="search-pill-input" id="gen-search" value="${esc(query)}" placeholder="Tìm tên, tên húy, pháp danh, chi phái, nơi mộ…" />
       </div>
 
-      ${groupsHtml || '<div class="card" style="text-align:center;color:var(--muted);padding:20px">Không tìm thấy thành viên phù hợp.</div>'}
+      <div id="gen-list-items"></div>
       <div class="list-spacer-fab"></div>
     `;
 
-    host.querySelectorAll('.side-tab').forEach(btn => {
-      btn.addEventListener('click', () => {
-        listSideTab = btn.getAttribute('data-side');
-        renderListView(host, sides, gens, branches);
-      });
-    });
+    const renderItems = () => {
+      const box = host.querySelector('#gen-list-items');
+      const vis = Family.filterBySide(members, sides, sideFilter);
+      const gen = Family.generations(vis);
+      const maxGen = Math.max(1, ...[...gen.values()]);
+      const q = query.trim().toLowerCase();
+      let html = '';
+      let shown = 0;
 
-    const searchInput = host.querySelector('#gen-search');
-    searchInput?.addEventListener('input', (e) => {
-      searchQuery = e.target.value;
-      const pos = searchInput.selectionStart;
-      renderListView(host, sides, gens, branches);
-      const next = host.querySelector('#gen-search');
-      if (next) {
-        next.focus();
-        try { next.setSelectionRange(pos, pos); } catch { /* ignore */ }
+      for (let g = 1; g <= maxGen; g++) {
+        const inGen = vis.filter(m => {
+          if ((gen.get(m.id) || 1) !== g) return false;
+          if (statusFilter === 'alive' && !m.alive) return false;
+          if (statusFilter === 'deceased' && m.alive && !m.gioDay) return false;
+          if (branchFilter && m.branch !== branchFilter) return false;
+          if (q && ![m.name, m.tenHuy, m.phapDanh, m.branch, m.roleTitle, m.hometown, m.grave, m.job].some(v => String(v || '').toLowerCase().includes(q))) {
+            return false;
+          }
+          return true;
+        });
+        if (!inGen.length) continue;
+        inGen.sort((a, b) => ((a.order || 9999) - (b.order || 9999)) || a.name.localeCompare(b.name, 'vi'));
+
+        const isCol = !q && collapsedGens.has(g);
+        html += `
+          <div class="gen-group ${isCol ? 'collapsed' : ''}" data-gen-box="${g}">
+            <button type="button" class="gen-row-btn" data-toggle-gen="${g}">
+              <span class="gen-pill-lbl">ĐỜI ${g}</span>
+              <span class="gen-count-lbl">${inGen.length} thành viên</span>
+              <span class="gen-toggle-lbl">${isCol ? '▸ Mở' : '▾ Thu gọn'}</span>
+            </button>
+            <div class="gen-body">
+              ${inGen.map(m => renderMemberCard(m, sides.get(m.id) || m.side)).join('')}
+            </div>
+          </div>
+        `;
+        shown += inGen.length;
       }
-    });
 
-    host.querySelector('#gen-branch')?.addEventListener('change', (e) => {
-      selectedBranch = e.target.value;
-      renderListView(host, sides, gens, branches);
-    });
+      box.innerHTML = shown
+        ? html
+        : '<div style="text-align:center;color:var(--muted);padding:32px 16px;font-size:13.5px">Không tìm thấy thành viên nào khớp bộ lọc. Bấm + để thêm thành viên mới.</div>';
 
-    host.querySelectorAll('[data-toggle-gen]').forEach(btn => {
+      box.querySelectorAll('[data-toggle-gen]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const g = Number(btn.getAttribute('data-toggle-gen'));
+          const grp = btn.closest('.gen-group');
+          const willCol = !grp.classList.contains('collapsed');
+          if (willCol) collapsedGens.add(g); else collapsedGens.delete(g);
+          grp.classList.toggle('collapsed', willCol);
+          btn.querySelector('.gen-toggle-lbl').textContent = willCol ? '▸ Mở' : '▾ Thu gọn';
+        });
+      });
+
+      box.querySelectorAll('[data-member-card]').forEach(card => {
+        card.addEventListener('click', () => openMemberProfile(Number(card.getAttribute('data-member-card'))));
+      });
+    };
+
+    host.querySelectorAll('[data-sf]').forEach(btn => {
       btn.addEventListener('click', () => {
-        const g = Number(btn.getAttribute('data-toggle-gen'));
-        if (collapsedGens.has(g)) collapsedGens.delete(g);
-        else collapsedGens.add(g);
-        btn.closest('.gen-group')?.classList.toggle('collapsed');
+        sideFilter = btn.getAttribute('data-sf');
+        if (sideFilter !== 'all') treeSideFilter = sideFilter;
+        renderListTab(host, sides);
       });
+    });
+    host.querySelectorAll('[data-st]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const val = btn.getAttribute('data-st');
+        statusFilter = statusFilter === val ? 'all' : val;
+        renderListTab(host, sides);
+      });
+    });
+    host.querySelectorAll('[data-br]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const val = btn.getAttribute('data-br');
+        branchFilter = branchFilter === val ? '' : val;
+        renderListTab(host, sides);
+      });
+    });
+    host.querySelector('#gen-search')?.addEventListener('input', (e) => {
+      query = e.target.value;
+      renderItems();
     });
 
-    host.querySelectorAll('[data-member-card]').forEach(card => {
-      card.addEventListener('click', () => {
-        const id = Number(card.getAttribute('data-member-card'));
-        openMemberProfile(id);
-      });
-    });
+    renderItems();
   }
 
-  function renderMemberCard(m, side) {
-    const role = Kinship.shortRole(ctx.state.members, ctx.state.clan.selfId, m);
+  function renderMemberCard(m, effSide) {
+    const members = ctx.state.members;
+    const role = Kinship.shortRole(members, ctx.state.clan.selfId, m);
+    const badgeStr = m.roleTitle || role;
     const avUrl = Storage.getAvatarDataUrl(m.avatar);
-    const sideLabel = side === 'ngoai' ? 'Ngoại' : (side === 'both' ? 'Cả hai' : 'Nội');
-    const sideBadgeCls = side === 'ngoai' ? 'jade' : (side === 'both' ? 'purple' : 'red');
+    const sideLbl = effSide === 'ngoai' ? 'Ngoại' : (effSide === 'both' ? 'Cả hai' : 'Nội');
+    const sideColVar = effSide === 'ngoai' ? 'var(--side-ngoai)' : (effSide === 'both' ? 'var(--side-both)' : 'var(--side-noi)');
+    const sideSoftVar = effSide === 'ngoai' ? 'var(--side-ngoai-soft)' : (effSide === 'both' ? 'var(--side-both-soft)' : 'var(--side-noi-soft)');
+
+    let sub = `${m.gender === 'Nam' ? '♂ ' : '♀ '}${Family.memberYearsText(m)}`;
+    for (const sp of Family.allSpousesOf(members, m)) {
+      const div = Family.isDivorcedPair(m, sp);
+      sub += (div ? '  ·  ⚮ ' : '  ·  ⚭ ') + sp.name + (div ? ' (Đã ly dị)' : '');
+    }
 
     return `
-      <div class="member-card side-${side}" data-member-card="${m.id}">
-        ${avatarHtml(m, side, '', avUrl)}
+      <div class="member-card side-${effSide}" data-member-card="${m.id}">
+        ${avatarHtml(m, effSide, '', avUrl)}
         <div class="member-info">
           <div class="member-name-row">
             <span class="member-name">${esc(m.name)}</span>
-            ${role ? `<span class="badge-pill gold">${esc(role)}</span>` : ''}
+            ${badgeStr ? `<span class="badge-pill" style="background:${sideSoftVar};color:${sideColVar};border-color:${sideColVar}">${esc(badgeStr)}</span>` : ''}
           </div>
-          <div class="member-meta">
-            ${m.gender === 'Nam' ? '♂' : '♀'} ${esc(Family.memberYearsText(m))}${m.gioDay && m.gioMonth ? ` · Giỗ ${m.gioDay}/${m.gioMonth} ÂL` : ''}
-          </div>
+          <div class="member-sub">${esc(sub)}</div>
           <div class="member-tags">
-            <span class="badge-pill ${sideBadgeCls}">${sideLabel}</span>
-            ${!m.alive ? '<span class="badge-pill">Đã khuất</span>' : ''}
-            ${m.branch ? `<span class="badge-pill">${esc(m.branch)}</span>` : ''}
+            <span class="badge-pill" style="background:${sideSoftVar};color:${sideColVar}">${sideLbl}</span>
+            ${m.branch ? `<span class="badge-pill gold">${esc(m.branch)}</span>` : ''}
+            ${m.gioDay && m.gioMonth ? `<span class="badge-pill red">★ Giỗ ${m.gioDay}/${m.gioMonth} ÂL</span>` : ''}
           </div>
         </div>
+        <span style="color:var(--muted);width:18px;height:18px;flex-shrink:0">${ICONS.chevronRight}</span>
       </div>
     `;
   }
 
-  function renderTreeView(host) {
+  // ==================== TAB 2: CEREMONIAL FAMILY TREE ====================
+  function renderTreeTab(host) {
     cleanupTree();
     const dark = document.documentElement.getAttribute('data-theme') === 'dark';
     const treeData = Tree.buildTreeSvg({
       members: ctx.state.members,
       clan: ctx.state.clan,
-      sideTab: treeSideTab,
+      sideTab: treeSideFilter,
       dark,
-      focusId: focusMemberId
+      focusId: highlightMemberId
     });
-    const focusMember = focusMemberId ? ctx.state.members.find(m => m.id === focusMemberId) : null;
+    const hiMember = highlightMemberId ? ctx.state.members.find(m => m.id === highlightMemberId) : null;
 
     host.innerHTML = `
-      <div class="side-tabs">
-        <button type="button" class="side-tab ${treeSideTab === 'noi' ? 'active' : ''}" data-side="noi">Bên nội</button>
-        <button type="button" class="side-tab ${treeSideTab === 'ngoai' ? 'active' : ''}" data-side="ngoai">Bên ngoại</button>
+      <div class="filter-strip">
+        <button type="button" class="filter-chip ${treeSideFilter === 'noi' ? 'active' : ''}" data-tsf="noi">Bên nội</button>
+        <button type="button" class="filter-chip ${treeSideFilter === 'ngoai' ? 'active' : ''}" data-tsf="ngoai">Bên ngoại</button>
       </div>
+      ${sideLegendHtml('')}
+      ${hiMember ? `
+        <button type="button" class="btn-pill gold" id="btn-clear-hi" style="align-self:flex-start;margin-top:6px">
+          ${ICONS.tree} Đang soi nhánh trực hệ: ${esc(hiMember.name)} (bấm bỏ lọc)
+        </button>
+      ` : ''}
 
       <div class="tree-shell">
-        ${focusMember ? `
-          <div class="focus-banner">
-            <span>Đang soi nhánh: ${esc(focusMember.name)}</span>
-            <button type="button" class="btn-pill btn-accent-sm" id="btn-clear-focus">Xem đủ</button>
-          </div>
-        ` : ''}
-        <div class="tree-controls">
-          <button type="button" class="tree-ctrl-btn" id="btn-zoom-in" aria-label="Phóng to">+</button>
-          <button type="button" class="tree-ctrl-btn" id="btn-zoom-fit" aria-label="Vừa khung">⊡</button>
-          <button type="button" class="tree-ctrl-btn" id="btn-zoom-out" aria-label="Thu nhỏ">−</button>
-        </div>
         <div class="tree-viewport" id="tree-viewport">
           <div class="tree-stage" id="tree-stage">
             ${treeData.count ? treeData.svg : '<div style="padding:36px;text-align:center;color:var(--muted)">Chưa có thành viên ở nhánh này.</div>'}
           </div>
         </div>
+        <div class="tree-controls-bl">
+          <button type="button" class="tree-ctrl-btn" id="btn-t-fit" style="color:var(--accent)" title="Vừa khung">${ICONS.fit}</button>
+          <button type="button" class="tree-ctrl-btn" id="btn-t-in" title="Phóng to">${ICONS.zoomIn}</button>
+          <button type="button" class="tree-ctrl-btn" id="btn-t-out" title="Thu nhỏ">${ICONS.zoomOut}</button>
+          ${ctx.state.clan.selfId ? `<button type="button" class="tree-ctrl-btn" id="btn-t-me" style="color:var(--crimson);background:var(--soft-red);border-color:var(--crimson)" title="Về vị trí Tôi">${ICONS.user}</button>` : ''}
+        </div>
       </div>
     `;
 
-    host.querySelectorAll('.side-tab').forEach(btn => {
+    host.querySelectorAll('[data-tsf]').forEach(btn => {
       btn.addEventListener('click', () => {
-        treeSideTab = btn.getAttribute('data-side');
-        renderTreeView(host);
+        treeSideFilter = btn.getAttribute('data-tsf');
+        sideFilter = treeSideFilter;
+        renderTreeTab(host);
       });
     });
-
-    host.querySelector('#btn-clear-focus')?.addEventListener('click', () => {
-      focusMemberId = 0;
-      renderTreeView(host);
+    host.querySelector('#btn-clear-hi')?.addEventListener('click', () => {
+      highlightMemberId = 0;
+      renderTreeTab(host);
     });
 
     if (treeData.count) {
       const vp = host.querySelector('#tree-viewport');
       const stage = host.querySelector('#tree-stage');
-      activeTreeController = Tree.attachPanZoom(vp, stage, treeData.width, treeData.height, (memberId) => {
-        openMemberProfile(memberId);
-      });
-      host.querySelector('#btn-zoom-in')?.addEventListener('click', () => activeTreeController?.zoomIn());
-      host.querySelector('#btn-zoom-out')?.addEventListener('click', () => activeTreeController?.zoomOut());
-      host.querySelector('#btn-zoom-fit')?.addEventListener('click', () => activeTreeController?.fit());
+      activeTreeController = Tree.attachPanZoom(vp, stage, treeData.width, treeData.height, (id) => openMemberProfile(id));
+      host.querySelector('#btn-t-fit')?.addEventListener('click', () => activeTreeController?.fit());
+      host.querySelector('#btn-t-in')?.addEventListener('click', () => activeTreeController?.zoomIn());
+      host.querySelector('#btn-t-out')?.addEventListener('click', () => activeTreeController?.zoomOut());
+      host.querySelector('#btn-t-me')?.addEventListener('click', () => activeTreeController?.fit());
     }
   }
 
-  // ---- Member Profile Modal ------------------------------------------------
+  // ==================== TAB 3: INLINE KINSHIP CALCULATOR (1:1 Android) ====================
+  function renderKinshipTab(host) {
+    const members = ctx.state.members;
+    if (members.length < 2) {
+      host.innerHTML = '<div class="card" style="text-align:center;color:var(--muted);padding:24px">Cần ít nhất 2 thành viên trong gia phả để tra cứu xưng hô.</div>';
+      return;
+    }
+
+    if (!kinshipA || !members.some(m => m.id === kinshipA)) {
+      kinshipA = ctx.state.clan.selfId || members[0].id;
+    }
+    if (!kinshipB || !members.some(m => m.id === kinshipB) || kinshipB === kinshipA) {
+      kinshipB = (members.find(m => m.id !== kinshipA) || members[0]).id;
+    }
+
+    const opts = (sel) => members.map(m => `<option value="${m.id}" ${m.id === sel ? 'selected' : ''}>${esc(m.name)}</option>`).join('');
+    const self = ctx.state.clan.selfId ? members.find(m => m.id === ctx.state.clan.selfId) : null;
+    const gen = Family.generations(members);
+    const sorted = [...members].sort((x, y) => ((gen.get(x.id) || 1) - (gen.get(y.id) || 1)) || x.name.localeCompare(y.name, 'vi'));
+
+    host.innerHTML = `
+      <section class="decorated-card">
+        <div class="sec-hdr" style="margin-bottom:10px">
+          <span style="color:var(--accent);width:20px;height:20px">${ICONS.users}</span>
+          <div class="sec-hdr-title">Tra cứu Xưng hô &amp; Mối quan hệ</div>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Người thứ nhất (A)</label>
+          <select class="select" id="kin-a">${opts(kinshipA)}</select>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Người thứ hai (B)</label>
+          <select class="select" id="kin-b">${opts(kinshipB)}</select>
+        </div>
+        <div id="kin-result"></div>
+      </section>
+
+      ${self ? `
+        <section class="decorated-card accent-gold">
+          <div style="font-size:14.5px;font-weight:800;color:var(--accent);margin-bottom:6px">
+            Bảng vai vế so với ${esc(self.name)} (Gốc "Tôi")
+          </div>
+          ${sorted.filter(m => m.id !== self.id).map(m => {
+            const role = Kinship.shortRole(members, self.id, m);
+            return `
+              <div class="list-item" data-kin-open="${m.id}">
+                <div style="flex:1;font-size:13px">${esc(m.name)} (Đời ${gen.get(m.id) || 1})</div>
+                <div style="font-size:12.5px;font-weight:800;color:${role ? 'var(--crimson)' : 'var(--muted)'}">${esc(role || 'Chưa nối')}</div>
+              </div>
+            `;
+          }).join('')}
+        </section>
+      ` : ''}
+    `;
+
+    const update = () => {
+      kinshipA = Number(host.querySelector('#kin-a').value);
+      kinshipB = Number(host.querySelector('#kin-b').value);
+      const a = members.find(m => m.id === kinshipA);
+      const b = members.find(m => m.id === kinshipB);
+      const r = Kinship.compute(members, kinshipA, kinshipB);
+      const box = host.querySelector('#kin-result');
+      if (!r) {
+        box.innerHTML = `<div class="ky-box" style="font-size:13px">Hai thành viên này chưa có đường liên kết Cha / Mẹ / Vợ chồng trong cây gia phả. Hãy mở hồ sơ thành viên và dùng nút "Nối người có sẵn".</div>`;
+        return;
+      }
+      box.innerHTML = `
+        <div class="kin-pair-row">
+          <div class="kin-box a">
+            <div style="font-size:11px;color:var(--text-secondary)">${esc(a.name)} gọi ${esc(b.name)} là:</div>
+            <div style="font-size:16.5px;font-weight:800;color:var(--crimson);margin-top:5px">${esc(r.aCallsB)}</div>
+          </div>
+          <div class="kin-box b">
+            <div style="font-size:11px;color:var(--text-secondary)">${esc(b.name)} gọi ${esc(a.name)} là:</div>
+            <div style="font-size:16.5px;font-weight:800;color:var(--jade);margin-top:5px">${esc(r.bCallsA)}</div>
+          </div>
+        </div>
+        <div class="sub-block">
+          <div style="font-size:10.5px;font-weight:800;color:var(--muted)">CHUỖI QUAN HỆ HUYẾT THỐNG / HÔN NHÂN</div>
+          <div style="font-size:13px;margin-top:6px;line-height:1.5">${r.pathSteps.map(esc).join('<br/>')}</div>
+        </div>
+      `;
+    };
+
+    host.querySelector('#kin-a').addEventListener('change', update);
+    host.querySelector('#kin-b').addEventListener('change', update);
+    host.querySelectorAll('[data-kin-open]').forEach(el => {
+      el.addEventListener('click', () => openMemberProfile(Number(el.getAttribute('data-kin-open'))));
+    });
+    update();
+  }
+
+  // ==================== TAB 4: CLAN OVERVIEW & STATS (1:1 Android) ====================
+  function renderOverviewTab(host, sides) {
+    const { members, clan } = ctx.state;
+    const gen = Family.generations(members);
+    const maxGen = Math.max(0, ...[...gen.values()]);
+    let male = 0, female = 0, alive = 0, deceased = 0, noi = 0, ngoai = 0, both = 0;
+    for (const m of members) {
+      if (m.gender === 'Nam') male++; else female++;
+      if (m.alive) alive++; else deceased++;
+      const s = sides.get(m.id) || m.side;
+      if (s === 'ngoai') ngoai++; else if (s === 'both') both++; else noi++;
+    }
+
+    const today = Lunar.todaySolar();
+    const upcomingGio = members
+      .filter(m => m.gioDay > 0 && m.gioMonth > 0)
+      .map(m => {
+        const nxt = Family.nextNoteOccurrence(Family.virtualGioNote(m), today);
+        return { m, nxt, days: nxt ? Lunar.daysBetween(today, nxt) : 9999 };
+      })
+      .sort((a, b) => a.days - b.days);
+
+    const self = clan.selfId ? members.find(m => m.id === clan.selfId) : null;
+
+    host.innerHTML = `
+      <section class="decorated-card">
+        <div class="sec-hdr">
+          <span style="color:var(--accent);width:19px;height:19px">${ICONS.users}</span>
+          <div class="sec-hdr-title">Thống kê Gia phả</div>
+        </div>
+        <div class="stats-grid-3">
+          <div class="stat-tile"><div class="stat-tile-val" style="color:var(--accent)">${members.length}</div><div class="stat-tile-lbl">Tổng thành viên</div></div>
+          <div class="stat-tile"><div class="stat-tile-val" style="color:var(--gold)">${maxGen}</div><div class="stat-tile-lbl">Số thế hệ (Đời)</div></div>
+          <div class="stat-tile"><div class="stat-tile-val" style="color:var(--jade)">${alive} / ${deceased}</div><div class="stat-tile-lbl">Sống / Khuất</div></div>
+          <div class="stat-tile"><div class="stat-tile-val">${male} / ${female}</div><div class="stat-tile-lbl">Nam / Nữ</div></div>
+          <div class="stat-tile"><div class="stat-tile-val" style="color:var(--crimson)">${noi} / ${ngoai}</div><div class="stat-tile-lbl">Nội / Ngoại</div></div>
+          <div class="stat-tile"><div class="stat-tile-val" style="color:var(--purple)">${both}</div><div class="stat-tile-lbl">Cả hai bên</div></div>
+        </div>
+      </section>
+
+      <section class="decorated-card accent-crimson">
+        <div class="sec-hdr">
+          <span style="color:var(--crimson);width:19px;height:19px">${ICONS.incense}</span>
+          <div class="sec-hdr-title">Lịch Ngày Giỗ Sắp Tới</div>
+        </div>
+        ${upcomingGio.length ? upcomingGio.map(({ m, nxt, days }) => `
+          <div class="sub-block" style="background:var(--soft-red);border-color:var(--crimson);cursor:pointer" data-ov-member="${m.id}">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+              <strong style="color:var(--crimson);font-size:14px">★ ${esc(m.name)}</strong>
+              <strong style="color:var(--gold);font-size:12px">${days === 0 ? 'HÔM NAY' : `Còn ${days} ngày`}</strong>
+            </div>
+            <div style="font-size:12px;color:var(--text-secondary);margin-top:3px">
+              Giỗ ${m.gioDay}/${m.gioMonth} ÂL${nxt ? ` · Dương lịch: ${Lunar.formatSolarVi(nxt)}` : ''}
+            </div>
+          </div>
+        `).join('') : '<div style="font-size:13px;color:var(--muted);margin-top:8px">Chưa có thành viên nào khai báo ngày giỗ.</div>'}
+      </section>
+
+      <section class="decorated-card accent-gold">
+        <div class="sec-hdr">
+          <span style="color:var(--gold);width:19px;height:19px">${ICONS.temple}</span>
+          <div class="sec-hdr-title">Tộc phả &amp; Gia huấn</div>
+          <button type="button" class="btn-pill" id="btn-ov-edit-clan" style="padding:5px 11px;color:var(--accent)">${ICONS.edit} Sửa</button>
+        </div>
+        ${clan.origin ? `<div style="font-size:13px;margin-top:8px">Quê gốc: ${esc(clan.origin)}</div>` : ''}
+        ${clan.ancestralHall ? `<div style="font-size:13px;margin-top:4px">Nhà thờ họ / Từ đường: ${esc(clan.ancestralHall)}</div>` : ''}
+        ${clan.precepts ? `
+          <div class="sub-block" style="background:var(--soft-gold);border-color:var(--gold-line)">
+            <div style="font-size:10.5px;font-weight:800;color:var(--gold)">GIA HUẤN / TỘC ƯỚC</div>
+            <div class="quote-text" style="margin-top:5px">${esc(clan.precepts)}</div>
+          </div>
+        ` : ''}
+        <div class="list-item" style="margin-top:10px;cursor:default">
+          <div style="flex:1;font-size:13px;font-weight:800">Gốc xưng hô ("Tôi"): ${esc(self ? self.name : 'Chưa chọn')}</div>
+          <button type="button" class="btn-pill" id="btn-pick-self" style="background:var(--card);color:var(--accent);padding:6px 12px">${ICONS.user} Đổi</button>
+        </div>
+      </section>
+
+      <div class="list-spacer-fab"></div>
+    `;
+
+    host.querySelectorAll('[data-ov-member]').forEach(el => {
+      el.addEventListener('click', () => openMemberProfile(Number(el.getAttribute('data-ov-member'))));
+    });
+    host.querySelector('#btn-ov-edit-clan')?.addEventListener('click', openClanEditor);
+    host.querySelector('#btn-pick-self')?.addEventListener('click', openPickSelfModal);
+  }
+
+  function openPickSelfModal() {
+    const members = ctx.state.members;
+    const modal = openModal({
+      icon: 'user',
+      title: 'Chọn thành viên gốc ("Tôi")',
+      subtitle: 'Dùng làm mốc tính vai vế và tự chia Bên nội / Bên ngoại',
+      bodyHtml: members.map(m => {
+        const cur = m.id === ctx.state.clan.selfId;
+        return `
+          <div class="list-item" style="${cur ? 'background:var(--soft-gold);border-color:var(--accent)' : ''}" data-ps-id="${m.id}">
+            <div style="flex:1;font-weight:${cur ? '800' : '600'};color:${cur ? 'var(--accent)' : 'var(--text)'}">${esc(m.name)}</div>
+            ${cur ? '<span style="font-size:11.5px;font-weight:800;color:var(--gold)">Đang chọn</span>' : ''}
+          </div>
+        `;
+      }).join('')
+    });
+    modal.body.querySelectorAll('[data-ps-id]').forEach(el => {
+      el.addEventListener('click', async () => {
+        ctx.state.clan.selfId = Number(el.getAttribute('data-ps-id'));
+        await Storage.saveClanInfo(ctx.state.clan);
+        toast('Đã cập nhật gốc xưng hô "Tôi"');
+        modal.close();
+        ctx.render();
+      });
+    });
+  }
+
+  // ==================== MEMBER PROFILE, EDIT, LINK, AI (v1.6.0 exact) ====================
 
   function openMemberProfile(memberId) {
     const members = ctx.state.members;
@@ -366,28 +597,21 @@ export function createGenealogyController(ctx) {
     if (m.branch) details.push(`Chi / nhánh: ${m.branch}`);
     if (m.bio) details.push(`Ghi chú: ${m.bio}`);
 
-    // Build family relationships rows
     const relRows = [];
-    if (m.fatherId && map.has(m.fatherId)) {
-      relRows.push({ role: 'Cha', target: map.get(m.fatherId) });
-    }
-    if (m.motherId && map.has(m.motherId)) {
-      relRows.push({ role: 'Mẹ', target: map.get(m.motherId) });
-    }
+    if (m.fatherId && map.has(m.fatherId)) relRows.push({ role: 'Cha', target: map.get(m.fatherId) });
+    if (m.motherId && map.has(m.motherId)) relRows.push({ role: 'Mẹ', target: map.get(m.motherId) });
 
     const spouses = Family.allSpousesOf(members, m);
     for (const sp of spouses) {
       const div = Family.isDivorcedPair(m, sp);
-      const roleLbl = (sp.gender === 'Nữ' ? 'Vợ' : 'Chồng') + (div ? ' cũ' : '');
       relRows.push({
-        role: roleLbl,
+        role: (sp.gender === 'Nữ' ? 'Vợ' : 'Chồng') + (div ? ' cũ' : ''),
         target: sp,
         staticPill: div ? 'Đã ly dị' : ''
       });
     }
 
-    const siblings = Family.siblingsOf(members, m);
-    for (const sib of siblings) {
+    for (const sib of Family.siblingsOf(members, m)) {
       relRows.push({ role: Kinship.siblingLabel(m, sib), target: sib });
     }
 
@@ -398,15 +622,9 @@ export function createGenealogyController(ctx) {
       if (hasMultiSpouses) {
         const otherId = ch.fatherId === m.id ? ch.motherId : ch.fatherId;
         const otherParent = otherId ? map.get(otherId) : null;
-        if (otherParent) {
-          sub = (otherParent.gender === 'Nữ' ? 'Mẹ: ' : 'Cha: ') + otherParent.name;
-        }
+        if (otherParent) sub = (otherParent.gender === 'Nữ' ? 'Mẹ: ' : 'Cha: ') + otherParent.name;
       }
-      relRows.push({
-        role: `Con thứ ${idx + 1}`,
-        target: ch,
-        sub
-      });
+      relRows.push({ role: `Con thứ ${idx + 1}`, target: ch, sub });
     });
 
     const modal = openModal({
@@ -425,11 +643,7 @@ export function createGenealogyController(ctx) {
           </div>
         </div>
 
-        ${details.length ? `
-          <div class="almanac-block">
-            ${details.map(line => `<div style="font-size:13px;margin-bottom:4px">• ${esc(line)}</div>`).join('')}
-          </div>
-        ` : ''}
+        ${details.length ? `<div class="almanac-block">${details.map(line => `<div style="font-size:13px;margin-bottom:4px">• ${esc(line)}</div>`).join('')}</div>` : ''}
 
         <div class="almanac-block">
           <div class="almanac-block-title">${ICONS.users} Mối quan hệ gia đình (chạm để mở hồ sơ)</div>
@@ -464,20 +678,13 @@ export function createGenealogyController(ctx) {
         {
           label: 'Chỉnh sửa',
           variant: 'primary',
-          onClick({ close }) {
-            close();
-            openMemberEditor(m);
-          }
+          onClick({ close }) { close(); openMemberEditor(m); }
         }
       ]
     });
 
     modal.body.querySelector('#prof-avatar-tap')?.addEventListener('click', () => {
-      pickAvatarForMember(m, () => {
-        modal.close();
-        ctx.render();
-        openMemberProfile(m.id);
-      });
+      pickAvatarForMember(m, () => { modal.close(); ctx.render(); openMemberProfile(m.id); });
     });
 
     modal.body.querySelectorAll('[data-jump-member]').forEach(row => {
@@ -494,22 +701,17 @@ export function createGenealogyController(ctx) {
         if (act === 'set-self') {
           ctx.state.clan.selfId = m.id;
           await Storage.saveClanInfo(ctx.state.clan);
-          toast(`Đã đặt "${m.name}" làm góc nhìn "Tôi"`);
-          modal.close();
-          ctx.render();
-          openMemberProfile(m.id);
+          toast(`Đã đặt "${m.name}" làm gốc xưng hô "Tôi"`);
+          modal.close(); ctx.render(); openMemberProfile(m.id);
         } else if (act === 'focus-tree') {
-          focusMemberId = m.id;
-          treeSideTab = side === 'ngoai' ? 'ngoai' : 'noi';
-          subView = 'tree';
-          modal.close();
-          ctx.render();
+          highlightMemberId = m.id;
+          treeSideFilter = side === 'ngoai' ? 'ngoai' : 'noi';
+          activeTab = 1;
+          modal.close(); ctx.render();
         } else if (act === 'link-existing') {
-          modal.close();
-          openLinkExistingModal(m);
+          modal.close(); openLinkExistingModal(m);
         } else {
-          modal.close();
-          openMemberEditor(null, { relation: act, anchor: m });
+          modal.close(); openMemberEditor(null, { relation: act, anchor: m });
         }
       });
     });
@@ -531,20 +733,16 @@ export function createGenealogyController(ctx) {
         await Storage.saveMembers(ctx.state.members);
         toast('Đã cập nhật ảnh đại diện!');
         if (onDone) onDone();
-      } catch (err) {
-        toast('Không đọc được ảnh: ' + (err?.message || err));
-      }
+      } catch (err) { toast('Không đọc được ảnh: ' + (err?.message || err)); }
     };
     input.click();
   }
 
-  // ---- Member Add / Edit Modal (with Xóa hồ sơ safely inside!) -------------
-
-  function openMemberEditor(existing = null, quickPreset = null) {
+  function openMemberEditor(existing = null, quickPreset = null, defaultSide = 'noi') {
     const members = ctx.state.members;
     const m = existing ? Family.normalizeMember(existing) : Family.normalizeMember({
       id: Date.now(),
-      side: quickPreset?.anchor ? quickPreset.anchor.side : 'noi'
+      side: quickPreset?.anchor ? quickPreset.anchor.side : defaultSide
     });
 
     if (!existing && quickPreset) {
@@ -564,11 +762,8 @@ export function createGenealogyController(ctx) {
       } else if (quickPreset.relation === 'sibling') {
         m.fatherId = anchor.fatherId;
         m.motherId = anchor.motherId;
-      } else if (quickPreset.relation === 'father') {
-        m.gender = 'Nam';
-      } else if (quickPreset.relation === 'mother') {
-        m.gender = 'Nữ';
-      }
+      } else if (quickPreset.relation === 'father') m.gender = 'Nam';
+      else if (quickPreset.relation === 'mother') m.gender = 'Nữ';
     }
 
     const others = members.filter(x => x.id !== m.id).sort((a, b) => a.name.localeCompare(b.name, 'vi'));
@@ -593,7 +788,7 @@ export function createGenealogyController(ctx) {
             icon: 'info',
             title: 'Xác nhận xóa hồ sơ',
             subtitle: existing.name,
-            bodyHtml: `<div style="font-size:13.5px">Bạn có chắc muốn xóa hồ sơ <strong>${esc(existing.name)}</strong> khỏi gia phả không? Các liên kết cha/mẹ/vợ/chồng tới người này cũng sẽ được gỡ sạch.</div>`,
+            bodyHtml: `<div style="font-size:13.5px">Bạn có chắc muốn xóa hồ sơ <strong>${esc(existing.name)}</strong> khỏi gia phả không?</div>`,
             footerButtons: [
               { label: 'Hủy' },
               {
@@ -605,9 +800,7 @@ export function createGenealogyController(ctx) {
                   for (const o of ctx.state.members) {
                     if (o.fatherId === existing.id) o.fatherId = 0;
                     if (o.motherId === existing.id) o.motherId = 0;
-                    if (o.spouseId === existing.id) {
-                      o.spouseId = o.extraSpouseIds.length ? o.extraSpouseIds.shift() : 0;
-                    }
+                    if (o.spouseId === existing.id) o.spouseId = o.extraSpouseIds.length ? o.extraSpouseIds.shift() : 0;
                     o.extraSpouseIds = o.extraSpouseIds.filter(id => id !== existing.id);
                     o.divorcedSpouseIds = o.divorcedSpouseIds.filter(id => id !== existing.id);
                   }
@@ -617,9 +810,7 @@ export function createGenealogyController(ctx) {
                   }
                   await Storage.saveMembers(ctx.state.members);
                   toast(`Đã xóa hồ sơ ${existing.name}`);
-                  closeConfirm();
-                  close();
-                  ctx.render();
+                  closeConfirm(); close(); ctx.render();
                 }
               }
             ]
@@ -633,17 +824,12 @@ export function createGenealogyController(ctx) {
       variant: 'primary',
       async onClick({ close, body }) {
         const name = body.querySelector('#f-name').value.trim();
-        if (!name) {
-          toast('Vui lòng nhập họ và tên');
-          return;
-        }
+        if (!name) { toast('Vui lòng nhập họ và tên'); return; }
         const fatherId = Number(body.querySelector('#f-father').value) || 0;
         const motherId = Number(body.querySelector('#f-mother').value) || 0;
         if (Family.wouldCreateCycle(members, m.id, fatherId) || Family.wouldCreateCycle(members, m.id, motherId)) {
-          toast('Quan hệ cha/mẹ tạo vòng lặp không hợp lệ!');
-          return;
+          toast('Quan hệ cha/mẹ tạo vòng lặp không hợp lệ!'); return;
         }
-
         m.name = name;
         m.gender = body.querySelector('#f-gender').value;
         m.side = body.querySelector('#f-side').value;
@@ -685,13 +871,11 @@ export function createGenealogyController(ctx) {
           ctx.state.members.push(m);
         }
 
-        // Apply quick-preset back-links
         if (!existing && quickPreset) {
           const anchor = ctx.state.members.find(x => x.id === quickPreset.anchor.id);
           if (anchor) {
             if (quickPreset.relation === 'spouse') {
-              const divChecked = Boolean(body.querySelector('#f-new-spouse-div')?.checked);
-              Family.addSpouseLink(ctx.state.members, anchor.id, m.id, divChecked);
+              Family.addSpouseLink(ctx.state.members, anchor.id, m.id, Boolean(body.querySelector('#f-new-spouse-div')?.checked));
             } else if (quickPreset.relation === 'father') {
               anchor.fatherId = m.id;
               if (anchor.motherId) Family.addSpouseLink(ctx.state.members, m.id, anchor.motherId, false);
@@ -702,37 +886,24 @@ export function createGenealogyController(ctx) {
           }
         }
 
-        // Apply spouse divorce toggles & optional new spouse addition
         body.querySelectorAll('[data-spouse-div-toggle]').forEach(chk => {
-          const spId = Number(chk.getAttribute('data-spouse-div-toggle'));
-          Family.setDivorced(ctx.state.members, m.id, spId, chk.checked);
+          Family.setDivorced(ctx.state.members, m.id, Number(chk.getAttribute('data-spouse-div-toggle')), chk.checked);
         });
         const addSpSelect = body.querySelector('#f-add-spouse');
         if (addSpSelect && Number(addSpSelect.value)) {
-          const spId = Number(addSpSelect.value);
-          const divNew = Boolean(body.querySelector('#f-add-spouse-div')?.checked);
-          Family.addSpouseLink(ctx.state.members, m.id, spId, divNew);
+          Family.addSpouseLink(ctx.state.members, m.id, Number(addSpSelect.value), Boolean(body.querySelector('#f-add-spouse-div')?.checked));
         }
 
         await Storage.saveMembers(ctx.state.members);
         toast(existing ? 'Đã lưu hồ sơ thành viên' : 'Đã thêm thành viên mới');
-        close();
-        ctx.render();
+        close(); ctx.render();
       }
     });
 
     const curAvUrl = Storage.getAvatarDataUrl(m.avatar);
-    const presetTitle = !existing && quickPreset ? {
-      child: `Thêm con cho ${quickPreset.anchor.name}`,
-      spouse: `Thêm vợ/chồng cho ${quickPreset.anchor.name}`,
-      sibling: `Thêm anh/chị/em của ${quickPreset.anchor.name}`,
-      father: `Thêm Cha cho ${quickPreset.anchor.name}`,
-      mother: `Thêm Mẹ cho ${quickPreset.anchor.name}`
-    }[quickPreset.relation] : null;
-
     const modal = openModal({
       icon: 'edit',
-      title: existing ? `Chỉnh sửa: ${existing.name}` : (presetTitle || 'Thêm thành viên mới'),
+      title: existing ? `Chỉnh sửa: ${existing.name}` : 'Thêm thành viên mới',
       subtitle: 'Hồ sơ chi tiết & liên kết gia phả',
       bodyHtml: `
         <div style="display:flex;align-items:center;gap:12px;margin-bottom:12px">
@@ -742,157 +913,56 @@ export function createGenealogyController(ctx) {
             ${curAvUrl ? '<button type="button" class="btn-pill danger" id="btn-edit-clear-av">Gỡ ảnh</button>' : ''}
           </div>
         </div>
-
-        <div class="form-group">
-          <label class="form-label">Họ và tên *</label>
-          <input type="text" class="input" id="f-name" value="${esc(m.name)}" placeholder="Ví dụ: Phạm Văn A" />
-        </div>
-
+        <div class="form-group"><label class="form-label">Họ và tên *</label><input type="text" class="input" id="f-name" value="${esc(m.name)}" /></div>
         <div class="form-row-3">
-          <div class="form-group">
-            <label class="form-label">Giới tính</label>
-            <select class="select" id="f-gender">
-              <option value="Nam" ${m.gender === 'Nam' ? 'selected' : ''}>Nam</option>
-              <option value="Nữ" ${m.gender === 'Nữ' ? 'selected' : ''}>Nữ</option>
-            </select>
-          </div>
-          <div class="form-group">
-            <label class="form-label">Nhánh</label>
-            <select class="select" id="f-side">
-              <option value="noi" ${m.side === 'noi' ? 'selected' : ''}>Bên nội</option>
-              <option value="ngoai" ${m.side === 'ngoai' ? 'selected' : ''}>Bên ngoại</option>
-              <option value="both" ${m.side === 'both' ? 'selected' : ''}>Cả hai</option>
-            </select>
-          </div>
-          <div class="form-group">
-            <label class="form-label">Thứ tự con</label>
-            <input type="number" class="input" id="f-order" min="0" max="30" value="${m.order}" />
-          </div>
+          <div class="form-group"><label class="form-label">Giới tính</label><select class="select" id="f-gender"><option value="Nam" ${m.gender === 'Nam' ? 'selected' : ''}>Nam</option><option value="Nữ" ${m.gender === 'Nữ' ? 'selected' : ''}>Nữ</option></select></div>
+          <div class="form-group"><label class="form-label">Nhánh</label><select class="select" id="f-side"><option value="noi" ${m.side === 'noi' ? 'selected' : ''}>Bên nội</option><option value="ngoai" ${m.side === 'ngoai' ? 'selected' : ''}>Bên ngoại</option><option value="both" ${m.side === 'both' ? 'selected' : ''}>Cả hai</option></select></div>
+          <div class="form-group"><label class="form-label">Thứ tự con</label><input type="number" class="input" id="f-order" min="0" max="30" value="${m.order}" /></div>
         </div>
-
-        <label class="switch-row">
-          <span style="font-weight:700;font-size:13.5px">Còn sống</span>
-          <input type="checkbox" id="f-alive" ${m.alive ? 'checked' : ''} />
-        </label>
-
-        ${!existing && quickPreset?.relation === 'spouse' ? `
-          <label class="switch-row">
-            <span style="font-weight:700;font-size:13.5px">Đã ly dị với ${esc(quickPreset.anchor.name)}</span>
-            <input type="checkbox" id="f-new-spouse-div" />
-          </label>
-        ` : ''}
-
+        <label class="switch-row"><span style="font-weight:700;font-size:13.5px">Còn sống</span><input type="checkbox" id="f-alive" ${m.alive ? 'checked' : ''} /></label>
+        ${!existing && quickPreset?.relation === 'spouse' ? `<label class="switch-row"><span style="font-weight:700;font-size:13.5px">Đã ly dị với ${esc(quickPreset.anchor.name)}</span><input type="checkbox" id="f-new-spouse-div" /></label>` : ''}
         <div class="form-row">
-          <div class="form-group">
-            <label class="form-label">Cha</label>
-            <select class="select" id="f-father">${parentOpts(m.fatherId, 'Nam')}</select>
-          </div>
-          <div class="form-group">
-            <label class="form-label">Mẹ</label>
-            <select class="select" id="f-mother">${parentOpts(m.motherId, 'Nữ')}</select>
-          </div>
+          <div class="form-group"><label class="form-label">Cha</label><select class="select" id="f-father">${parentOpts(m.fatherId, 'Nam')}</select></div>
+          <div class="form-group"><label class="form-label">Mẹ</label><select class="select" id="f-mother">${parentOpts(m.motherId, 'Nữ')}</select></div>
         </div>
-
         ${existingSpouses.length ? `
           <div class="almanac-block">
             <div class="almanac-block-title">Quan hệ Vợ / Chồng hiện tại</div>
-            ${existingSpouses.map(sp => `
-              <label class="switch-row" style="margin-bottom:6px">
-                <span style="font-size:13px;font-weight:700">${esc(sp.name)} · <span style="color:var(--muted)">Đã ly dị</span></span>
-                <input type="checkbox" data-spouse-div-toggle="${sp.id}" ${Family.isDivorcedPair(existing, sp) ? 'checked' : ''} />
-              </label>
-            `).join('')}
+            ${existingSpouses.map(sp => `<label class="switch-row" style="margin-bottom:6px"><span style="font-size:13px;font-weight:700">${esc(sp.name)} · <span style="color:var(--muted)">Đã ly dị</span></span><input type="checkbox" data-spouse-div-toggle="${sp.id}" ${Family.isDivorcedPair(existing, sp) ? 'checked' : ''} /></label>`).join('')}
           </div>
         ` : ''}
-
         ${others.length ? `
           <div class="form-group">
-            <label class="form-label">Thêm liên kết Vợ/Chồng với người có sẵn (tùy chọn)</label>
-            <select class="select" id="f-add-spouse">
-              <option value="0">— Không thêm —</option>
-              ${others.filter(o => !existingSpouses.some(s => s.id === o.id)).map(o => `<option value="${o.id}">${esc(o.name)}</option>`).join('')}
-            </select>
-            <label class="switch-row" style="margin-top:6px">
-              <span style="font-size:12.5px">Đánh dấu quan hệ vợ/chồng mới này là Đã ly dị</span>
-              <input type="checkbox" id="f-add-spouse-div" />
-            </label>
+            <label class="form-label">Thêm liên kết Vợ/Chồng với người có sẵn</label>
+            <select class="select" id="f-add-spouse"><option value="0">— Không thêm —</option>${others.filter(o => !existingSpouses.some(s => s.id === o.id)).map(o => `<option value="${o.id}">${esc(o.name)}</option>`).join('')}</select>
+            <label class="switch-row" style="margin-top:6px"><span style="font-size:12.5px">Đánh dấu quan hệ mới này là Đã ly dị</span><input type="checkbox" id="f-add-spouse-div" /></label>
           </div>
         ` : ''}
-
         <div class="form-row">
-          <div class="form-group">
-            <label class="form-label">Ngày sinh (DL)</label>
-            <input type="text" class="input" id="f-birth" value="${esc(m.birth)}" placeholder="dd/mm/yyyy hoặc năm" />
-          </div>
-          <div class="form-group">
-            <label class="form-label">Ngày sinh (ÂL)</label>
-            <input type="text" class="input" id="f-birth-lunar" value="${esc(m.birthLunar)}" placeholder="dd/mm/yyyy" />
-          </div>
+          <div class="form-group"><label class="form-label">Ngày sinh (DL)</label><input type="text" class="input" id="f-birth" value="${esc(m.birth)}" placeholder="dd/mm/yyyy" /></div>
+          <div class="form-group"><label class="form-label">Ngày sinh (ÂL)</label><input type="text" class="input" id="f-birth-lunar" value="${esc(m.birthLunar)}" /></div>
         </div>
-
         <div class="form-row-3">
-          <div class="form-group">
-            <label class="form-label">Ngày mất ÂL</label>
-            <input type="text" class="input" id="f-death-lunar" value="${esc(m.deathLunar)}" placeholder="dd/mm/yyyy" />
-          </div>
-          <div class="form-group">
-            <label class="form-label">Ngày giỗ (ÂL)</label>
-            <input type="number" class="input" id="f-gio-day" min="0" max="30" value="${m.gioDay}" />
-          </div>
-          <div class="form-group">
-            <label class="form-label">Tháng giỗ (ÂL)</label>
-            <input type="number" class="input" id="f-gio-month" min="0" max="12" value="${m.gioMonth}" />
-          </div>
-        </div>
-
-        <div class="form-row">
-          <div class="form-group">
-            <label class="form-label">Pháp danh</label>
-            <input type="text" class="input" id="f-phapdanh" value="${esc(m.phapDanh)}" />
-          </div>
-          <div class="form-group">
-            <label class="form-label">Tên húy / tự</label>
-            <input type="text" class="input" id="f-tenhuy" value="${esc(m.tenHuy)}" />
-          </div>
-        </div>
-
-        <div class="form-row">
-          <div class="form-group">
-            <label class="form-label">Chức tước / danh hiệu</label>
-            <input type="text" class="input" id="f-roletitle" value="${esc(m.roleTitle)}" placeholder="Trưởng tộc, Thủy tổ..." />
-          </div>
-          <div class="form-group">
-            <label class="form-label">Chi / nhánh</label>
-            <input type="text" class="input" id="f-branch" value="${esc(m.branch)}" />
-          </div>
-        </div>
-
-        <div class="form-group">
-          <label class="form-label">Quê quán</label>
-          <input type="text" class="input" id="f-hometown" value="${esc(m.hometown)}" />
-        </div>
-        <div class="form-group">
-          <label class="form-label">Nơi ở hiện tại</label>
-          <input type="text" class="input" id="f-address" value="${esc(m.address)}" />
-        </div>
-        <div class="form-group">
-          <label class="form-label">Nơi an táng / mộ phần</label>
-          <input type="text" class="input" id="f-grave" value="${esc(m.grave)}" />
+          <div class="form-group"><label class="form-label">Ngày mất ÂL</label><input type="text" class="input" id="f-death-lunar" value="${esc(m.deathLunar)}" /></div>
+          <div class="form-group"><label class="form-label">Ngày giỗ ÂL</label><input type="number" class="input" id="f-gio-day" min="0" max="30" value="${m.gioDay}" /></div>
+          <div class="form-group"><label class="form-label">Tháng giỗ ÂL</label><input type="number" class="input" id="f-gio-month" min="0" max="12" value="${m.gioMonth}" /></div>
         </div>
         <div class="form-row">
-          <div class="form-group">
-            <label class="form-label">Điện thoại</label>
-            <input type="tel" class="input" id="f-phone" value="${esc(m.phone)}" />
-          </div>
-          <div class="form-group">
-            <label class="form-label">Nghề nghiệp</label>
-            <input type="text" class="input" id="f-job" value="${esc(m.job)}" />
-          </div>
+          <div class="form-group"><label class="form-label">Pháp danh</label><input type="text" class="input" id="f-phapdanh" value="${esc(m.phapDanh)}" /></div>
+          <div class="form-group"><label class="form-label">Tên húy / tự</label><input type="text" class="input" id="f-tenhuy" value="${esc(m.tenHuy)}" /></div>
         </div>
-        <div class="form-group">
-          <label class="form-label">Tiểu sử / ghi chú</label>
-          <textarea class="textarea" id="f-bio">${esc(m.bio)}</textarea>
+        <div class="form-row">
+          <div class="form-group"><label class="form-label">Chức tước / danh hiệu</label><input type="text" class="input" id="f-roletitle" value="${esc(m.roleTitle)}" /></div>
+          <div class="form-group"><label class="form-label">Chi / nhánh</label><input type="text" class="input" id="f-branch" value="${esc(m.branch)}" /></div>
         </div>
+        <div class="form-group"><label class="form-label">Quê quán</label><input type="text" class="input" id="f-hometown" value="${esc(m.hometown)}" /></div>
+        <div class="form-group"><label class="form-label">Nơi ở hiện tại</label><input type="text" class="input" id="f-address" value="${esc(m.address)}" /></div>
+        <div class="form-group"><label class="form-label">Nơi an táng / mộ phần</label><input type="text" class="input" id="f-grave" value="${esc(m.grave)}" /></div>
+        <div class="form-row">
+          <div class="form-group"><label class="form-label">Điện thoại</label><input type="tel" class="input" id="f-phone" value="${esc(m.phone)}" /></div>
+          <div class="form-group"><label class="form-label">Nghề nghiệp</label><input type="text" class="input" id="f-job" value="${esc(m.job)}" /></div>
+        </div>
+        <div class="form-group"><label class="form-label">Tiểu sử / ghi chú</label><textarea class="textarea" id="f-bio">${esc(m.bio)}</textarea></div>
       `,
       footerButtons
     });
@@ -906,49 +976,27 @@ export function createGenealogyController(ctx) {
         try {
           pendingAvatarBase64 = await Storage.fileToAvatarBase64(file);
           removeAvatarFlag = false;
-          modal.body.querySelector('#edit-av-preview').innerHTML =
-            avatarHtml(m, m.side, 'lg', `data:image/jpeg;base64,${pendingAvatarBase64}`);
-        } catch (err) {
-          toast('Không đọc được ảnh: ' + (err?.message || err));
-        }
+          modal.body.querySelector('#edit-av-preview').innerHTML = avatarHtml(m, m.side, 'lg', `data:image/jpeg;base64,${pendingAvatarBase64}`);
+        } catch (err) { toast('Không đọc được ảnh: ' + (err?.message || err)); }
       };
       input.click();
     });
-
     modal.body.querySelector('#btn-edit-clear-av')?.addEventListener('click', () => {
-      pendingAvatarBase64 = null;
-      removeAvatarFlag = true;
+      pendingAvatarBase64 = null; removeAvatarFlag = true;
       modal.body.querySelector('#edit-av-preview').innerHTML = avatarHtml(m, m.side, 'lg', '');
     });
   }
 
   function openLinkExistingModal(anchor) {
     const others = ctx.state.members.filter(x => x.id !== anchor.id).sort((a, b) => a.name.localeCompare(b.name, 'vi'));
-    if (!others.length) {
-      toast('Chưa có thành viên khác để liên kết');
-      return;
-    }
+    if (!others.length) { toast('Chưa có thành viên khác để nối'); return; }
     openModal({
       icon: 'link',
       title: `Nối quan hệ cho ${anchor.name}`,
-      subtitle: 'Chọn một thành viên có sẵn trong gia phả',
+      subtitle: 'Chọn thành viên có sẵn trong gia phả',
       bodyHtml: `
-        <div class="form-group">
-          <label class="form-label">Thành viên cần nối</label>
-          <select class="select" id="lnk-target">
-            ${others.map(o => `<option value="${o.id}">${esc(o.name)}</option>`).join('')}
-          </select>
-        </div>
-        <div class="form-group">
-          <label class="form-label">Người được chọn là gì của ${esc(anchor.name)}?</label>
-          <select class="select" id="lnk-role">
-            <option value="spouse">Vợ / Chồng</option>
-            <option value="spouse_div">Vợ cũ / Chồng cũ (Đã ly dị)</option>
-            <option value="father">Cha</option>
-            <option value="mother">Mẹ</option>
-            <option value="child">Con</option>
-          </select>
-        </div>
+        <div class="form-group"><label class="form-label">Thành viên cần nối</label><select class="select" id="lnk-target">${others.map(o => `<option value="${o.id}">${esc(o.name)}</option>`).join('')}</select></div>
+        <div class="form-group"><label class="form-label">Vai trò đối với ${esc(anchor.name)}</label><select class="select" id="lnk-role"><option value="spouse">Vợ / Chồng</option><option value="spouse_div">Vợ cũ / Chồng cũ (Đã ly dị)</option><option value="father">Cha</option><option value="mother">Mẹ</option><option value="child">Con</option></select></div>
       `,
       footerButtons: [
         { label: 'Hủy' },
@@ -956,79 +1004,33 @@ export function createGenealogyController(ctx) {
           label: 'Liên kết',
           variant: 'primary',
           async onClick({ close, body }) {
-            const targetId = Number(body.querySelector('#lnk-target').value);
+            const target = ctx.state.members.find(x => x.id === Number(body.querySelector('#lnk-target').value));
             const role = body.querySelector('#lnk-role').value;
-            const target = ctx.state.members.find(x => x.id === targetId);
             if (!target) return;
-
-            if (role === 'spouse' || role === 'spouse_div') {
-              Family.addSpouseLink(ctx.state.members, anchor.id, target.id, role === 'spouse_div');
-            } else if (role === 'father') {
-              if (Family.wouldCreateCycle(ctx.state.members, anchor.id, target.id)) {
-                toast('Quan hệ tạo vòng lặp không hợp lệ!');
-                return;
-              }
-              anchor.fatherId = target.id;
-            } else if (role === 'mother') {
-              if (Family.wouldCreateCycle(ctx.state.members, anchor.id, target.id)) {
-                toast('Quan hệ tạo vòng lặp không hợp lệ!');
-                return;
-              }
-              anchor.motherId = target.id;
-            } else if (role === 'child') {
-              if (Family.wouldCreateCycle(ctx.state.members, target.id, anchor.id)) {
-                toast('Quan hệ tạo vòng lặp không hợp lệ!');
-                return;
-              }
-              if (anchor.gender === 'Nam') target.fatherId = anchor.id;
-              else target.motherId = anchor.id;
-            }
+            if (role === 'spouse' || role === 'spouse_div') Family.addSpouseLink(ctx.state.members, anchor.id, target.id, role === 'spouse_div');
+            else if (role === 'father') { if (Family.wouldCreateCycle(ctx.state.members, anchor.id, target.id)) { toast('Tạo vòng lặp!'); return; } anchor.fatherId = target.id; }
+            else if (role === 'mother') { if (Family.wouldCreateCycle(ctx.state.members, anchor.id, target.id)) { toast('Tạo vòng lặp!'); return; } anchor.motherId = target.id; }
+            else if (role === 'child') { if (Family.wouldCreateCycle(ctx.state.members, target.id, anchor.id)) { toast('Tạo vòng lặp!'); return; } if (anchor.gender === 'Nam') target.fatherId = anchor.id; else target.motherId = anchor.id; }
             await Storage.saveMembers(ctx.state.members);
-            toast('Đã nối quan hệ gia phả!');
-            close();
-            ctx.render();
-            openMemberProfile(anchor.id);
+            toast('Đã nối quan hệ!');
+            close(); ctx.render(); openMemberProfile(anchor.id);
           }
         }
       ]
     });
   }
 
-  // ---- Clan Info Editor ----------------------------------------------------
-
   function openClanEditor() {
     const c = ctx.state.clan;
-    const opts = `<option value="0">— Chưa chỉ định —</option>` +
-      ctx.state.members.map(m => `<option value="${m.id}" ${m.id === c.selfId ? 'selected' : ''}>${esc(m.name)}</option>`).join('');
     openModal({
       icon: 'edit',
       title: 'Thông tin dòng họ',
-      subtitle: 'Hiển thị ở tiêu đề gia phả và bản in PDF / Excel',
       bodyHtml: `
-        <div class="form-group">
-          <label class="form-label">Tên dòng họ</label>
-          <input type="text" class="input" id="c-title" value="${esc(c.title)}" />
-        </div>
-        <div class="form-group">
-          <label class="form-label">Mô tả ngắn</label>
-          <input type="text" class="input" id="c-desc" value="${esc(c.desc)}" />
-        </div>
-        <div class="form-group">
-          <label class="form-label">Nguyên quán</label>
-          <input type="text" class="input" id="c-origin" value="${esc(c.origin)}" />
-        </div>
-        <div class="form-group">
-          <label class="form-label">Nhà thờ họ / Từ đường</label>
-          <input type="text" class="input" id="c-hall" value="${esc(c.ancestralHall)}" />
-        </div>
-        <div class="form-group">
-          <label class="form-label">Gia huấn / Lời răn</label>
-          <textarea class="textarea" id="c-precepts">${esc(c.precepts)}</textarea>
-        </div>
-        <div class="form-group">
-          <label class="form-label">Thành viên gốc ("Tôi" — để tự chia Bên nội / Bên ngoại &amp; xưng hô)</label>
-          <select class="select" id="c-self">${opts}</select>
-        </div>
+        <div class="form-group"><label class="form-label">Tên dòng họ</label><input type="text" class="input" id="c-title" value="${esc(c.title)}" /></div>
+        <div class="form-group"><label class="form-label">Mô tả ngắn</label><input type="text" class="input" id="c-desc" value="${esc(c.desc)}" /></div>
+        <div class="form-group"><label class="form-label">Quê gốc / Nguyên quán</label><input type="text" class="input" id="c-origin" value="${esc(c.origin)}" /></div>
+        <div class="form-group"><label class="form-label">Nhà thờ họ / Từ đường</label><input type="text" class="input" id="c-hall" value="${esc(c.ancestralHall)}" /></div>
+        <div class="form-group"><label class="form-label">Gia huấn / Tộc ước</label><textarea class="textarea" id="c-precepts">${esc(c.precepts)}</textarea></div>
       `,
       footerButtons: [
         { label: 'Hủy' },
@@ -1037,167 +1039,70 @@ export function createGenealogyController(ctx) {
           variant: 'primary',
           async onClick({ close, body }) {
             ctx.state.clan = {
+              ...ctx.state.clan,
               title: body.querySelector('#c-title').value.trim() || 'Gia phả dòng họ',
               desc: body.querySelector('#c-desc').value.trim(),
               origin: body.querySelector('#c-origin').value.trim(),
               ancestralHall: body.querySelector('#c-hall').value.trim(),
-              precepts: body.querySelector('#c-precepts').value.trim(),
-              selfId: Number(body.querySelector('#c-self').value) || 0
+              precepts: body.querySelector('#c-precepts').value.trim()
             };
             await Storage.saveClanInfo(ctx.state.clan);
-            toast('Đã cập nhật thông tin dòng họ');
-            close();
-            ctx.render();
+            toast('Đã lưu thông tin dòng họ');
+            close(); ctx.render();
           }
         }
       ]
     });
   }
 
-  // ---- Kinship Lookup Modal ------------------------------------------------
-
-  function openKinshipLookup() {
-    const members = [...ctx.state.members].sort((a, b) => a.name.localeCompare(b.name, 'vi'));
-    if (members.length < 2) {
-      toast('Cần ít nhất 2 thành viên để tra cứu xưng hô');
-      return;
-    }
-    const defaultA = ctx.state.clan.selfId || members[0].id;
-    const defaultB = (members.find(m => m.id !== defaultA) || members[0]).id;
-    const opts = (sel) => members.map(m => `<option value="${m.id}" ${m.id === sel ? 'selected' : ''}>${esc(m.name)}</option>`).join('');
-
-    const modal = openModal({
-      icon: 'users',
-      title: 'Tra cứu mối quan hệ xưng hô',
-      subtitle: 'Tự động tính vai vế chuẩn cả bên nội, bên ngoại & dâu rể',
-      bodyHtml: `
-        <div class="form-group">
-          <label class="form-label">Người thứ nhất (A)</label>
-          <select class="select" id="k-a">${opts(defaultA)}</select>
-        </div>
-        <div class="form-group">
-          <label class="form-label">Người thứ hai (B)</label>
-          <select class="select" id="k-b">${opts(defaultB)}</select>
-        </div>
-        <div id="k-result" class="almanac-block" style="background:var(--soft-gold);border-color:var(--gold-line)"></div>
-      `
-    });
-
-    const update = () => {
-      const idA = Number(modal.body.querySelector('#k-a').value);
-      const idB = Number(modal.body.querySelector('#k-b').value);
-      const a = members.find(m => m.id === idA);
-      const b = members.find(m => m.id === idB);
-      const r = Kinship.compute(members, idA, idB);
-      const box = modal.body.querySelector('#k-result');
-      if (!r) {
-        box.innerHTML = '<div style="font-size:13px;color:var(--muted)">Chưa có đường liên kết quan hệ giữa 2 thành viên này.</div>';
-        return;
-      }
-      box.innerHTML = `
-        <div style="font-size:14.5px;margin-bottom:6px">
-          <strong>${esc(a.name)}</strong> gọi <strong>${esc(b.name)}</strong> là:
-          <span class="badge-pill gold" style="font-size:13px;margin-left:4px">${esc(r.aCallsB)}</span>
-        </div>
-        <div style="font-size:14.5px;margin-bottom:10px">
-          <strong>${esc(b.name)}</strong> gọi <strong>${esc(a.name)}</strong> là:
-          <span class="badge-pill jade" style="font-size:13px;margin-left:4px">${esc(r.bCallsA)}</span>
-        </div>
-        <div style="font-size:12px;color:var(--text-secondary);border-top:1px dashed var(--gold-line);padding-top:8px">
-          <strong>Đường quan hệ:</strong><br/>
-          ${r.pathSteps.map(s => esc(s)).join('<br/>')}
-        </div>
-      `;
-    };
-
-    modal.body.querySelector('#k-a').addEventListener('change', update);
-    modal.body.querySelector('#k-b').addEventListener('change', update);
-    update();
-  }
-
-  // ---- Trợ lý AI Gia Phả (with Live Progress + Auto Portrait Cropping!) ----
+  // ---- Trợ lý AI Gia Phả (Live Progress + Auto Portrait Cropping) ----------
 
   function openAiMenu() {
     const hasKey = Boolean(Storage.getGeminiApiKey());
     const modal = openModal({
       icon: 'sparkle',
       title: 'Trợ lý AI gia phả',
-      subtitle: hasKey ? 'Gemini đã sẵn sàng · Tự động cắt ảnh đại diện từ giấy tờ' : 'Chưa thiết lập Gemini API Key',
+      subtitle: hasKey ? 'Gemini sẵn sàng · Tự động cắt ảnh đại diện từ giấy tờ' : 'Chưa nhập Gemini API Key',
       bodyHtml: `
         <button type="button" class="menu-card-btn" id="ai-gallery">
           <div class="modal-hdr-icon">${ICONS.image}</div>
-          <div>
-            <div class="menu-card-title">Quét thông tin từ ảnh có sẵn</div>
-            <div class="menu-card-sub">Đọc CCCD, hộ chiếu, giấy khai sinh, sổ gia phả... &amp; tự cắt ảnh đại diện</div>
-          </div>
+          <div><div class="menu-card-title">Quét thông tin từ ảnh có sẵn</div><div class="menu-card-sub">Đọc CCCD, hộ chiếu, giấy khai sinh, sổ gia phả... &amp; tự cắt ảnh đại diện</div></div>
         </button>
-
         <button type="button" class="menu-card-btn" id="ai-camera">
           <div class="modal-hdr-icon">${ICONS.camera}</div>
-          <div>
-            <div class="menu-card-title">Chụp ảnh lấy thông tin trực tiếp</div>
-            <div class="menu-card-sub">Mở máy ảnh chụp nhanh giấy tờ, căn cước, ghi chép để AI trích xuất</div>
-          </div>
+          <div><div class="menu-card-title">Chụp ảnh lấy thông tin trực tiếp</div><div class="menu-card-sub">Mở máy ảnh chụp nhanh giấy tờ, căn cước, ghi chép để AI trích xuất</div></div>
         </button>
-
         <button type="button" class="menu-card-btn" id="ai-text">
           <div class="modal-hdr-icon">${ICONS.notes}</div>
-          <div>
-            <div class="menu-card-title">Trích xuất từ đoạn văn bản</div>
-            <div class="menu-card-sub">Dán ghi chép, tin nhắn Zalo hoặc danh sách thành viên để AI nhập hộ</div>
-          </div>
+          <div><div class="menu-card-title">Trích xuất từ đoạn văn bản</div><div class="menu-card-sub">Dán tin nhắn hoặc danh sách thành viên để AI nhập hộ</div></div>
         </button>
-
         <button type="button" class="menu-card-btn" id="ai-chat">
           <div class="modal-hdr-icon">${ICONS.sparkle}</div>
-          <div>
-            <div class="menu-card-title">Hỏi đáp AI về gia phả</div>
-            <div class="menu-card-sub">Hỏi xưng hô, tổng hợp ngày giỗ, lịch sử dòng họ của bạn</div>
-          </div>
+          <div><div class="menu-card-title">Hỏi đáp AI về gia phả</div><div class="menu-card-sub">Hỏi xưng hô, tổng hợp ngày giỗ, văn khấn gia tiên</div></div>
         </button>
-
         <button type="button" class="menu-card-btn" id="ai-key">
           <div class="modal-hdr-icon">${ICONS.edit}</div>
-          <div>
-            <div class="menu-card-title">Cài đặt Gemini API Key</div>
-            <div class="menu-card-sub">${hasKey ? 'Đã lưu khóa riêng trên thiết bị này (chạm để đổi)' : 'Nhập khóa miễn phí từ Google AI Studio'}</div>
-          </div>
+          <div><div class="menu-card-title">Cài đặt Gemini API Key</div><div class="menu-card-sub">${hasKey ? 'Đã lưu khóa cục bộ trên máy này (chạm để đổi)' : 'Nhập khóa từ Google AI Studio'}</div></div>
         </button>
       `
     });
-
-    const requireKey = (cb) => {
-      if (!Storage.getGeminiApiKey()) {
-        modal.close();
-        openGeminiKeyModal(() => openAiMenu());
-      } else {
-        modal.close();
-        cb();
-      }
+    const reqKey = (cb) => {
+      if (!Storage.getGeminiApiKey()) { modal.close(); openGeminiKeyModal(() => openAiMenu()); }
+      else { modal.close(); cb(); }
     };
-
-    modal.body.querySelector('#ai-gallery').addEventListener('click', () => requireKey(() => triggerAiImagePick('file-ai-gallery')));
-    modal.body.querySelector('#ai-camera').addEventListener('click', () => requireKey(() => triggerAiImagePick('file-ai-camera')));
-    modal.body.querySelector('#ai-text').addEventListener('click', () => requireKey(openAiTextExtract));
-    modal.body.querySelector('#ai-chat').addEventListener('click', () => requireKey(openAiChatModal));
-    modal.body.querySelector('#ai-key').addEventListener('click', () => {
-      modal.close();
-      openGeminiKeyModal();
-    });
+    modal.body.querySelector('#ai-gallery').addEventListener('click', () => reqKey(() => triggerAiImagePick('file-ai-gallery')));
+    modal.body.querySelector('#ai-camera').addEventListener('click', () => reqKey(() => triggerAiImagePick('file-ai-camera')));
+    modal.body.querySelector('#ai-text').addEventListener('click', () => reqKey(openAiTextExtract));
+    modal.body.querySelector('#ai-chat').addEventListener('click', () => reqKey(openAiChatModal));
+    modal.body.querySelector('#ai-key').addEventListener('click', () => { modal.close(); openGeminiKeyModal(); });
   }
 
   function openGeminiKeyModal(onSaved = null) {
-    const cur = Storage.getGeminiApiKey();
     openModal({
       icon: 'sparkle',
       title: 'Cài đặt Gemini API Key',
-      subtitle: 'Khóa chỉ lưu cục bộ trên máy này, không xuất vào file backup',
-      bodyHtml: `
-        <div class="form-group">
-          <label class="form-label">Gemini API Key (aistudio.google.com)</label>
-          <input type="password" class="input" id="g-key" value="${esc(cur)}" placeholder="AIzaSy..." autocomplete="off" />
-        </div>
-      `,
+      subtitle: 'Lưu cục bộ trên thiết bị, không xuất vào file backup',
+      bodyHtml: `<div class="form-group"><label class="form-label">Gemini API Key</label><input type="password" class="input" id="g-key" value="${esc(Storage.getGeminiApiKey())}" placeholder="AIzaSy..." autocomplete="off" /></div>`,
       footerButtons: [
         { label: 'Hủy' },
         {
@@ -1206,8 +1111,7 @@ export function createGenealogyController(ctx) {
           onClick({ close, body }) {
             Storage.setGeminiApiKey(body.querySelector('#g-key').value);
             toast('Đã lưu Gemini API Key!');
-            close();
-            if (onSaved) onSaved();
+            close(); if (onSaved) onSaved();
           }
         }
       ]
@@ -1217,10 +1121,7 @@ export function createGenealogyController(ctx) {
   function triggerAiImagePick(inputId) {
     const input = document.getElementById(inputId);
     input.value = '';
-    input.onchange = () => {
-      const file = input.files?.[0];
-      if (file) runAiImageScan(file);
-    };
+    input.onchange = () => { const f = input.files?.[0]; if (f) runAiImageScan(f); };
     input.click();
   }
 
@@ -1228,27 +1129,20 @@ export function createGenealogyController(ctx) {
     const modal = openModal({
       icon: 'sparkle',
       title: 'AI đang phân tích hình ảnh',
-      subtitle: 'Trích xuất thông tin & tự động nhận diện ảnh đại diện',
+      subtitle: 'Trích xuất thông tin & tự động cắt ảnh đại diện',
       closeOnBackdrop: false,
       bodyHtml: `
         <div id="ai-preview-wrap" style="margin-bottom:10px"></div>
-        <div id="ai-status-row" style="display:flex;align-items:center;gap:8px;font-weight:700;font-size:13.5px">
-          <span class="spinner"></span>
-          <span id="ai-status-text">Đang chuẩn bị hình ảnh…</span>
-        </div>
+        <div id="ai-status-row" style="display:flex;align-items:center;gap:8px;font-weight:700;font-size:13.5px"><span class="spinner"></span><span id="ai-status-text">Đang chuẩn bị ảnh…</span></div>
         <div class="ai-log-box" id="ai-log"></div>
         <div id="ai-portraits-section" class="hidden" style="margin-top:12px">
           <div class="almanac-block-title">Ảnh đại diện cắt từ giấy tờ</div>
           <div class="ai-portraits-strip" id="ai-portraits-strip"></div>
-          <label class="switch-row" style="margin-top:8px">
-            <span style="font-size:13px;font-weight:700">Cập nhật ảnh đại diện này vào hồ sơ</span>
-            <input type="checkbox" id="ai-apply-avatars" checked />
-          </label>
+          <label class="switch-row" style="margin-top:8px"><span style="font-size:13px;font-weight:700">Cập nhật ảnh đại diện này vào hồ sơ</span><input type="checkbox" id="ai-apply-avatars" checked /></label>
         </div>
         <div id="ai-summary-list" style="margin-top:10px"></div>
       `
     });
-
     const logEl = modal.body.querySelector('#ai-log');
     const statusText = modal.body.querySelector('#ai-status-text');
     const statusRow = modal.body.querySelector('#ai-status-row');
@@ -1260,91 +1154,56 @@ export function createGenealogyController(ctx) {
       logEl.appendChild(line);
       logEl.scrollTop = logEl.scrollHeight;
     };
-
     try {
       const prepared = await Gemini.prepareScanImage(file);
       modal.body.querySelector('#ai-preview-wrap').innerHTML = `<img src="${prepared.dataUrl}" class="ai-thumb" alt="Ảnh đang quét" />`;
       addLog(`Đã tối ưu ảnh (${prepared.width}×${prepared.height}px)`);
-
-      const raw = await Gemini.generate({
-        prompt: Gemini.EXTRACT_IMAGE_PROMPT,
-        imageBase64: prepared.base64,
-        jsonMode: true,
-        onStatus: addLog
-      });
-
-      addLog('Đang phân tích hồ sơ thành viên & vùng chân dung…');
+      const raw = await Gemini.generate({ prompt: Gemini.EXTRACT_IMAGE_PROMPT, imageBase64: prepared.base64, jsonMode: true, onStatus: addLog });
+      addLog('Đang phân tích hồ sơ & vùng khuôn mặt…');
       const extracted = Gemini.parseExtractedJson(raw);
-      if (!extracted.length) {
-        throw new Error('Không tìm thấy thông tin thành viên rõ ràng trong ảnh này');
-      }
+      if (!extracted.length) throw new Error('Không tìm thấy thông tin thành viên trong ảnh');
 
-      // Automatically crop any detected portraitBox faces
       const croppedByIndex = new Map();
       extracted.forEach((item, idx) => {
         if (item.portraitBox) {
-          const cropped = Storage.cropPortraitFromBox(prepared.canvas, item.portraitBox);
-          if (cropped) croppedByIndex.set(idx, cropped);
+          const crop = Storage.cropPortraitFromBox(prepared.canvas, item.portraitBox);
+          if (crop) croppedByIndex.set(idx, crop);
         }
       });
 
       statusRow.innerHTML = `<span style="color:var(--green);font-weight:800">✓ Đã nhận diện ${extracted.length} hồ sơ${croppedByIndex.size ? ` & ${croppedByIndex.size} ảnh đại diện` : ''}</span>`;
-      addLog('Hoàn tất! Kiểm tra bên dưới rồi bấm Lưu vào gia phả.');
+      addLog('Hoàn tất! Kiểm tra bên dưới rồi bấm Nhập vào gia phả.');
 
       if (croppedByIndex.size > 0) {
-        const sec = modal.body.querySelector('#ai-portraits-section');
-        sec.classList.remove('hidden');
-        const strip = modal.body.querySelector('#ai-portraits-strip');
-        strip.innerHTML = [...croppedByIndex.entries()].map(([idx, crop]) => `
-          <div class="ai-portrait-item">
-            <img src="${crop.dataUrl}" alt="${esc(extracted[idx].name)}" />
-            <span>${esc(extracted[idx].name)}</span>
-          </div>
+        modal.body.querySelector('#ai-portraits-section').classList.remove('hidden');
+        modal.body.querySelector('#ai-portraits-strip').innerHTML = [...croppedByIndex.entries()].map(([idx, crop]) => `
+          <div class="ai-portrait-item"><img src="${crop.dataUrl}" alt="${esc(extracted[idx].name)}" /><span>${esc(extracted[idx].name)}</span></div>
         `).join('');
       }
-
       modal.body.querySelector('#ai-summary-list').innerHTML = extracted.map(it => `
         <div class="almanac-block" style="margin-bottom:6px">
           <div style="font-weight:800;font-size:14px">${esc(it.name)} <span class="badge-pill">${esc(it.gender)}</span></div>
-          <div style="font-size:12px;color:var(--text-secondary);margin-top:3px">
-            ${[
-              it.birth ? `Sinh: ${it.birth}` : '',
-              it.deathLunar ? `Mất: ${it.deathLunar} ÂL` : '',
-              it.hometown ? `Quê: ${it.hometown}` : '',
-              it.address ? `Nơi ở: ${it.address}` : '',
-              it.spouseName ? `Vợ/Chồng: ${it.spouseName}` : ''
-            ].filter(Boolean).join(' · ') || 'Hồ sơ mới'}
-          </div>
+          <div style="font-size:12px;color:var(--text-secondary);margin-top:3px">${esc([it.birth && `Sinh: ${it.birth}`, it.hometown && `Quê: ${it.hometown}`, it.address && `Nơi ở: ${it.address}`].filter(Boolean).join(' · ') || 'Hồ sơ mới')}</div>
         </div>
       `).join('');
 
-      // Add action footer dynamically
       const footer = document.createElement('div');
       footer.className = 'modal-footer';
-      footer.innerHTML = `
-        <button type="button" class="btn-pill" id="ai-btn-cancel">Hủy</button>
-        <button type="button" class="btn-pill primary" id="ai-btn-import">Nhập vào gia phả (${extracted.length})</button>
-      `;
+      footer.innerHTML = `<button type="button" class="btn-pill" id="ai-c">Hủy</button><button type="button" class="btn-pill primary" id="ai-ok">Nhập vào gia phả (${extracted.length})</button>`;
       modal.dialog.appendChild(footer);
-      footer.querySelector('#ai-btn-cancel').addEventListener('click', () => modal.close());
-      footer.querySelector('#ai-btn-import').addEventListener('click', () => {
-        const applyAvatars = Boolean(modal.body.querySelector('#ai-apply-avatars')?.checked);
+      footer.querySelector('#ai-c').addEventListener('click', () => modal.close());
+      footer.querySelector('#ai-ok').addEventListener('click', () => {
+        const applyAv = Boolean(modal.body.querySelector('#ai-apply-avatars')?.checked);
         modal.close();
-        processExtractedWithDuplicateCheck(extracted, applyAvatars ? croppedByIndex : new Map());
+        processExtractedWithDuplicateCheck(extracted, applyAv ? croppedByIndex : new Map());
       });
     } catch (err) {
       statusRow.innerHTML = `<span style="color:var(--crimson);font-weight:800">✕ Lỗi: ${esc(err?.message || err)}</span>`;
-      addLog('Thất bại: ' + (err?.message || err));
       const footer = document.createElement('div');
       footer.className = 'modal-footer';
-      footer.innerHTML = `
-        <button type="button" class="btn-pill primary" id="ai-btn-retry">Thử quét lại</button>
-      `;
+      footer.innerHTML = `<button type="button" class="btn-pill primary" id="ai-retry">Thử quét lại</button>`;
       modal.dialog.appendChild(footer);
-      footer.querySelector('#ai-btn-retry').addEventListener('click', () => {
-        modal.close();
-        runAiImageScan(file);
-      });
+      footer.querySelector('#ai-retry').addEventListener('click', () => { modal.close(); runAiImageScan(file); });
     }
   }
 
@@ -1352,271 +1211,136 @@ export function createGenealogyController(ctx) {
     openModal({
       icon: 'notes',
       title: 'Trích xuất gia phả từ văn bản',
-      subtitle: 'Dán nội dung ghi chép, tin nhắn hoặc danh sách thành viên',
-      bodyHtml: `
-        <div class="form-group">
-          <textarea class="textarea" id="ai-paste-txt" style="min-height:140px" placeholder="Ví dụ: Ông Nguyễn Văn A sinh 1950 quê Hải Dương, vợ là Trần Thị B sinh 1952, có 2 con là Nguyễn Văn C (1978) và Nguyễn Thị D (1981)..."></textarea>
-        </div>
-      `,
+      bodyHtml: `<textarea class="textarea" id="ai-paste" style="min-height:140px" placeholder="Dán danh sách hoặc ghi chép thành viên..."></textarea>`,
       footerButtons: [
         { label: 'Hủy' },
         {
-          label: 'Phân tích bằng AI',
+          label: 'Phân tích AI',
           variant: 'primary',
           async onClick({ close, body }) {
-            const text = body.querySelector('#ai-paste-txt').value.trim();
-            if (!text) {
-              toast('Vui lòng dán nội dung văn bản');
-              return;
-            }
+            const txt = body.querySelector('#ai-paste').value.trim();
+            if (!txt) { toast('Vui lòng nhập văn bản'); return; }
             close();
-            const prog = openModal({
-              icon: 'sparkle',
-              title: 'AI đang đọc văn bản',
-              bodyHtml: `<div style="display:flex;align-items:center;gap:10px"><span class="spinner"></span><span id="txt-st">Đang phân tích…</span></div>`
-            });
+            const prog = openModal({ icon: 'sparkle', title: 'AI đang phân tích', bodyHtml: '<div style="display:flex;align-items:center;gap:8px"><span class="spinner"></span><span>Đang trích xuất…</span></div>' });
             try {
-              const raw = await Gemini.generate({
-                prompt: `${Gemini.EXTRACT_TEXT_PROMPT}\n\n${text}`,
-                jsonMode: true,
-                onStatus: (s) => {
-                  const el = prog.body.querySelector('#txt-st');
-                  if (el) el.textContent = s;
-                }
-              });
+              const raw = await Gemini.generate({ prompt: `${Gemini.EXTRACT_TEXT_PROMPT}\n\n${txt}`, jsonMode: true });
               const extracted = Gemini.parseExtractedJson(raw);
               prog.close();
-              if (!extracted.length) {
-                toast('Không trích xuất được thành viên nào từ văn bản');
-                return;
-              }
+              if (!extracted.length) { toast('Không tìm thấy thành viên nào'); return; }
               processExtractedWithDuplicateCheck(extracted, new Map());
-            } catch (err) {
-              prog.close();
-              toast('Lỗi AI: ' + (err?.message || err));
-            }
+            } catch (e) { prog.close(); toast('Lỗi AI: ' + (e?.message || e)); }
           }
         }
       ]
     });
   }
 
-  /** Interactive duplicate-name confirmation (merge into existing vs create new), then link relations & save avatars. */
   function processExtractedWithDuplicateCheck(extracted, croppedByIndex) {
-    const decisions = new Map(); // idx -> existingMemberId (0 = create new)
-    const duplicates = [];
-
+    const decisions = new Map();
+    const dups = [];
     extracted.forEach((item, idx) => {
-      const norm = item.name.trim().toLowerCase();
-      const match = ctx.state.members.find(m => m.name.trim().toLowerCase() === norm);
-      if (match) duplicates.push({ idx, item, match });
+      const match = ctx.state.members.find(m => m.name.trim().toLowerCase() === item.name.trim().toLowerCase());
+      if (match) dups.push({ idx, item, match });
       else decisions.set(idx, 0);
     });
-
-    const askNext = (pos) => {
-      if (pos >= duplicates.length) {
-        finalizeExtracted(extracted, decisions, croppedByIndex);
-        return;
-      }
-      const { idx, item, match } = duplicates[pos];
+    const ask = (pos) => {
+      if (pos >= dups.length) { finalizeExtracted(extracted, decisions, croppedByIndex); return; }
+      const { idx, item, match } = dups[pos];
       openModal({
         icon: 'users',
         title: 'Phát hiện trùng họ tên',
-        subtitle: `${pos + 1}/${duplicates.length}: ${item.name}`,
+        subtitle: `${pos + 1}/${dups.length}: ${item.name}`,
         closeOnBackdrop: false,
-        bodyHtml: `
-          <div style="font-size:13.5px;margin-bottom:10px">
-            Trong gia phả đã có hồ sơ <strong>${esc(match.name)}</strong> (${esc(Family.memberYearsText(match))}).<br/>
-            Người mới quét được có phải là <strong>cùng một người</strong> không?
-          </div>
-          <div class="almanac-block" style="margin-bottom:0;font-size:12.5px">
-            <strong>Thông tin mới quét:</strong><br/>
-            ${esc([item.birth && `Sinh: ${item.birth}`, item.hometown && `Quê: ${item.hometown}`, item.address && `Nơi ở: ${item.address}`, item.spouseName && `Vợ/Chồng: ${item.spouseName}`].filter(Boolean).join(' · ') || item.name)}
-          </div>
-        `,
+        bodyHtml: `<div style="font-size:13.5px">Đã có hồ sơ <strong>${esc(match.name)}</strong> (${esc(Family.memberYearsText(match))}). Đây có phải <strong>cùng 1 người</strong> không?</div>`,
         footerButtons: [
-          {
-            label: 'Người khác (Thêm mới)',
-            onClick({ close }) {
-              decisions.set(idx, 0);
-              close();
-              askNext(pos + 1);
-            }
-          },
-          {
-            label: 'Đúng, gộp vào hồ sơ cũ',
-            variant: 'primary',
-            onClick({ close }) {
-              decisions.set(idx, match.id);
-              close();
-              askNext(pos + 1);
-            }
-          }
+          { label: 'Người khác (Thêm mới)', onClick({ close }) { decisions.set(idx, 0); close(); ask(pos + 1); } },
+          { label: 'Đúng, gộp hồ sơ', variant: 'primary', onClick({ close }) { decisions.set(idx, match.id); close(); ask(pos + 1); } }
         ]
       });
     };
-
-    askNext(0);
+    ask(0);
   }
 
   async function finalizeExtracted(extracted, decisions, croppedByIndex) {
-    const resolvedByIdx = new Map();
-    let added = 0;
-    let merged = 0;
-    let avatarsSaved = 0;
-
+    const resolved = new Map();
+    let added = 0, merged = 0, avCount = 0;
     for (let i = 0; i < extracted.length; i++) {
       const it = extracted[i];
-      const mergeId = decisions.get(i) || 0;
-      let target = mergeId ? ctx.state.members.find(m => m.id === mergeId) : null;
-
+      const mid = decisions.get(i) || 0;
+      let target = mid ? ctx.state.members.find(m => m.id === mid) : null;
       if (target) {
         if (!target.birth && it.birth) target.birth = it.birth;
-        if (!target.birthLunar && it.birthLunar) target.birthLunar = it.birthLunar;
-        if (!target.deathLunar && it.deathLunar) target.deathLunar = it.deathLunar;
-        if (!target.gioDay && it.gioDay) target.gioDay = it.gioDay;
-        if (!target.gioMonth && it.gioMonth) target.gioMonth = it.gioMonth;
-        if (!target.phapDanh && it.phapDanh) target.phapDanh = it.phapDanh;
-        if (!target.tenHuy && it.tenHuy) target.tenHuy = it.tenHuy;
         if (!target.hometown && it.hometown) target.hometown = it.hometown;
         if (!target.address && it.address) target.address = it.address;
         if (!target.grave && it.grave) target.grave = it.grave;
-        if (!target.job && it.job) target.job = it.job;
-        if (it.bio && !target.bio.includes(it.bio)) {
-          target.bio = target.bio ? `${target.bio}\n${it.bio}` : it.bio;
-        }
+        if (!target.phapDanh && it.phapDanh) target.phapDanh = it.phapDanh;
+        if (!target.gioDay && it.gioDay) target.gioDay = it.gioDay;
+        if (!target.gioMonth && it.gioMonth) target.gioMonth = it.gioMonth;
         if (!it.alive) target.alive = false;
         merged++;
       } else {
-        target = Family.normalizeMember({
-          id: Date.now() + i,
-          name: it.name,
-          gender: it.gender,
-          alive: it.alive,
-          birth: it.birth,
-          birthLunar: it.birthLunar,
-          deathLunar: it.deathLunar,
-          gioDay: it.gioDay,
-          gioMonth: it.gioMonth,
-          phapDanh: it.phapDanh,
-          tenHuy: it.tenHuy,
-          hometown: it.hometown,
-          address: it.address,
-          grave: it.grave,
-          job: it.job,
-          bio: it.bio
-        });
+        target = Family.normalizeMember({ id: Date.now() + i, ...it });
         ctx.state.members.push(target);
         added++;
       }
-
       const crop = croppedByIndex.get(i);
       if (crop?.base64) {
-        const oldAv = target.avatar;
+        const old = target.avatar;
         const fname = `m_${target.id}_${(Date.now() + i) % 100000}.jpg`;
         await Storage.saveAvatarBase64(fname, crop.base64);
-        if (oldAv && oldAv !== fname) await Storage.deleteAvatar(oldAv);
+        if (old && old !== fname) await Storage.deleteAvatar(old);
         target.avatar = fname;
-        avatarsSaved++;
+        avCount++;
       }
-      resolvedByIdx.set(i, target);
+      resolved.set(i, target);
     }
-
-    // Second pass: link father, mother, spouse by name
-    const findByName = (nm) => {
-      if (!nm) return null;
-      const low = nm.trim().toLowerCase();
-      return ctx.state.members.find(m => m.name.trim().toLowerCase() === low) || null;
-    };
+    const byName = (nm) => nm ? ctx.state.members.find(m => m.name.trim().toLowerCase() === nm.trim().toLowerCase()) : null;
     for (let i = 0; i < extracted.length; i++) {
       const it = extracted[i];
-      const target = resolvedByIdx.get(i);
+      const target = resolved.get(i);
       if (!target) continue;
-      const f = findByName(it.fatherName);
-      if (f && f.id !== target.id && !Family.wouldCreateCycle(ctx.state.members, target.id, f.id)) {
-        target.fatherId = f.id;
-      }
-      const mo = findByName(it.motherName);
-      if (mo && mo.id !== target.id && !Family.wouldCreateCycle(ctx.state.members, target.id, mo.id)) {
-        target.motherId = mo.id;
-      }
-      const sp = findByName(it.spouseName);
-      if (sp && sp.id !== target.id) {
-        Family.addSpouseLink(ctx.state.members, target.id, sp.id, Boolean(it.divorced));
-      }
+      const f = byName(it.fatherName);
+      if (f && f.id !== target.id && !Family.wouldCreateCycle(ctx.state.members, target.id, f.id)) target.fatherId = f.id;
+      const mo = byName(it.motherName);
+      if (mo && mo.id !== target.id && !Family.wouldCreateCycle(ctx.state.members, target.id, mo.id)) target.motherId = mo.id;
+      const sp = byName(it.spouseName);
+      if (sp && sp.id !== target.id) Family.addSpouseLink(ctx.state.members, target.id, sp.id, Boolean(it.divorced));
     }
-
     await Storage.saveMembers(ctx.state.members);
-    const parts = [];
-    if (added) parts.push(`thêm mới ${added}`);
-    if (merged) parts.push(`gộp ${merged}`);
-    if (avatarsSaved) parts.push(`cập nhật ${avatarsSaved} ảnh đại diện`);
-    toast(`Hoàn tất: ${parts.join(', ')}!`);
+    toast(`Hoàn tất: thêm ${added}, gộp ${merged}${avCount ? `, cập nhật ${avCount} ảnh đại diện` : ''}!`);
     ctx.render();
   }
 
   function openAiChatModal() {
     const history = [];
-    const contextSummary = ctx.state.members.slice(0, 120).map(m => {
-      const role = Kinship.shortRole(ctx.state.members, ctx.state.clan.selfId, m);
-      return `- ${m.name} (${m.gender}, ${m.alive ? 'còn sống' : 'đã khuất'}${role ? ', vai vế: ' + role : ''}${m.birth ? ', sinh: ' + m.birth : ''}${m.gioDay ? `, giỗ ${m.gioDay}/${m.gioMonth} ÂL` : ''})`;
-    }).join('\n');
-
-    const sys = `Bạn là Trợ lý AI Gia Phả & Lịch Vạn Niên Việt Nam. Trả lời ngắn gọn, lễ phép, chuẩn xác bằng tiếng Việt.\nDữ liệu gia phả hiện tại (${ctx.state.clan.title}):\n${contextSummary || '(Chưa có thành viên)'}`;
-
+    const summary = ctx.state.members.slice(0, 120).map(m => `- ${m.name} (${m.gender}, ${m.alive ? 'sống' : 'mất'}${m.birth ? ', ' + m.birth : ''}${m.gioDay ? `, giỗ ${m.gioDay}/${m.gioMonth} ÂL` : ''})`).join('\n');
+    const sys = `Bạn là Trợ lý AI Gia Phả & Lịch Vạn Niên Việt Nam. Trả lời ngắn gọn, lễ phép.\nDữ liệu gia phả (${ctx.state.clan.title}):\n${summary}`;
     const modal = openModal({
       icon: 'sparkle',
       title: 'Hỏi đáp AI Gia Phả',
-      subtitle: 'Hiểu toàn bộ danh sách thành viên & ngày giỗ của gia đình bạn',
-      bodyHtml: `
-        <div id="chat-log" style="max-height:46dvh;overflow-y:auto;margin-bottom:10px">
-          <div class="almanac-block" style="font-size:13px;color:var(--text-secondary)">
-            Xin chào! Bạn có thể hỏi về cách xưng hô, tổng hợp ngày giỗ sắp tới, hoặc gợi ý bài văn khấn gia tiên.
-          </div>
-        </div>
-        <div style="display:flex;gap:8px">
-          <input type="text" class="input" id="chat-in" placeholder="Nhập câu hỏi..." />
-          <button type="button" class="btn-pill primary" id="chat-send">Gửi</button>
-        </div>
-      `
+      bodyHtml: `<div id="chat-log" style="max-height:46dvh;overflow-y:auto;margin-bottom:10px"><div class="almanac-block" style="font-size:13px;color:var(--text-secondary)">Xin chào! Bạn muốn hỏi gì về gia phả, xưng hô hay ngày giỗ?</div></div><div style="display:flex;gap:8px"><input type="text" class="input" id="chat-in" placeholder="Nhập câu hỏi..." /><button type="button" class="btn-pill primary" id="chat-send">Gửi</button></div>`
     });
-
     const send = async () => {
       const inp = modal.body.querySelector('#chat-in');
       const q = inp.value.trim();
       if (!q) return;
       inp.value = '';
       const log = modal.body.querySelector('#chat-log');
-      log.innerHTML += `<div class="almanac-block" style="background:var(--soft-gold);border-color:var(--gold-line);font-size:13px"><strong>Bạn:</strong> ${esc(q)}</div>`;
-      const pending = document.createElement('div');
-      pending.className = 'almanac-block';
-      pending.innerHTML = '<div style="display:flex;align-items:center;gap:8px;font-size:13px"><span class="spinner"></span> Đang suy nghĩ…</div>';
-      log.appendChild(pending);
-      log.scrollTop = log.scrollHeight;
-
+      log.innerHTML += `<div class="almanac-block" style="background:var(--soft-gold);font-size:13px"><strong>Bạn:</strong> ${esc(q)}</div>`;
+      const p = document.createElement('div');
+      p.className = 'almanac-block';
+      p.innerHTML = '<div style="display:flex;align-items:center;gap:8px;font-size:13px"><span class="spinner"></span> Đang suy nghĩ…</div>';
+      log.appendChild(p); log.scrollTop = log.scrollHeight;
       try {
-        const ans = await Gemini.generate({
-          systemInstruction: sys,
-          history,
-          prompt: q
-        });
+        const ans = await Gemini.generate({ systemInstruction: sys, history, prompt: q });
         history.push({ role: 'user', text: q }, { role: 'model', text: ans });
-        pending.innerHTML = `<div style="font-size:13px;white-space:pre-wrap"><strong>AI:</strong> ${esc(ans)}</div>`;
-      } catch (err) {
-        pending.innerHTML = `<div style="font-size:13px;color:var(--crimson)">Lỗi: ${esc(err?.message || err)}</div>`;
-      }
+        p.innerHTML = `<div style="font-size:13px;white-space:pre-wrap"><strong>AI:</strong> ${esc(ans)}</div>`;
+      } catch (e) { p.innerHTML = `<div style="font-size:13px;color:var(--crimson)">Lỗi: ${esc(e?.message || e)}</div>`; }
       log.scrollTop = log.scrollHeight;
     };
-
     modal.body.querySelector('#chat-send').addEventListener('click', send);
-    modal.body.querySelector('#chat-in').addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') send();
-    });
+    modal.body.querySelector('#chat-in').addEventListener('keydown', e => { if (e.key === 'Enter') send(); });
   }
 
-  return {
-    renderGenealogyTab,
-    cleanupTree,
-    openMemberProfile
-  };
+  return { renderGenealogyScreen, cleanupTree, openMemberProfile };
 }

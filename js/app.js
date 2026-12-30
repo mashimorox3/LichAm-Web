@@ -1,13 +1,13 @@
 /**
- * App entry point: initializes IndexedDB state, theme, Service Worker OTA updater,
- * iOS Safari Home-Screen install prompt, Backup/Restore JSON handler, and tabs.
+ * App entry point: 1:1 Android Activity navigation model
+ * (MainActivity Calendar Screen <-> GenealogyActivity Screen, Left Drawer, no bottom bar).
  */
 import * as Storage from './storage.js';
 import { createCalendarController } from './calendar-view.js';
 import { createGenealogyController } from './genealogy-view.js';
-import { ICONS, esc, openModal, toast } from './ui.js';
+import { esc, openModal, toast } from './ui.js';
 
-let activeTab = 'calendar'; // 'calendar' | 'genealogy' | 'notes'
+let activeScreen = 'calendar'; // 'calendar' | 'genealogy'
 
 const ctx = {
   state: null,
@@ -15,6 +15,8 @@ const ctx = {
   genealogy: null,
   applyTheme,
   render,
+  openCalendar,
+  openGenealogy,
   triggerRestoreBackup
 };
 
@@ -24,27 +26,33 @@ function applyTheme() {
   const dark = mode === 2 || (mode === 0 && sysDark);
   document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
   const meta = document.getElementById('meta-theme-color');
-  if (meta) meta.setAttribute('content', dark ? '#0B0D12' : '#C92424');
+  if (meta) meta.setAttribute('content', dark ? '#0B0D12' : '#FFF7EC');
+}
+
+function openCalendar() {
+  activeScreen = 'calendar';
+  render();
+  window.scrollTo({ top: 0, behavior: 'instant' });
+}
+
+function openGenealogy() {
+  activeScreen = 'genealogy';
+  try { history.pushState({ screen: 'genealogy' }, '', '#giapha'); } catch { /* ignore */ }
+  render();
+  window.scrollTo({ top: 0, behavior: 'instant' });
 }
 
 function render() {
   const main = document.getElementById('main-view');
   if (!main || !ctx.state) return;
 
-  document.querySelectorAll('.bottom-nav .nav-btn').forEach(btn => {
-    btn.classList.toggle('active', btn.getAttribute('data-tab') === activeTab);
-  });
+  main.classList.toggle('genealogy-mode', activeScreen === 'genealogy');
 
-  if (activeTab !== 'genealogy') {
+  if (activeScreen !== 'genealogy') {
     ctx.genealogy.cleanupTree();
-  }
-
-  if (activeTab === 'calendar') {
-    ctx.calendar.renderCalendarTab(main);
-  } else if (activeTab === 'genealogy') {
-    ctx.genealogy.renderGenealogyTab(main);
+    ctx.calendar.renderCalendarScreen(main);
   } else {
-    ctx.calendar.renderNotesTab(main);
+    ctx.genealogy.renderGenealogyScreen(main);
   }
 }
 
@@ -107,7 +115,7 @@ function setupIosInstallBanner() {
 
   el.classList.remove('hidden');
   el.innerHTML = `
-    <span>Cài <strong>Lịch Âm</strong> lên màn hình chính iPhone để dùng offline full-screen</span>
+    <span>Cài <strong>Lịch Âm</strong> lên màn hình chính iPhone (full-screen offline)</span>
     <div style="display:flex;gap:6px;flex-shrink:0">
       <button type="button" class="btn-pill btn-accent-sm" id="btn-ios-how">Cách cài</button>
       <button type="button" class="btn-pill" id="btn-ios-hide" style="padding:5px 9px;font-size:11px">✕</button>
@@ -132,23 +140,15 @@ function registerServiceWorker() {
           if (nw.state === 'installed' && navigator.serviceWorker.controller) {
             const banner = document.getElementById('update-banner');
             banner?.classList.remove('hidden');
-            document.getElementById('btn-reload-sw')?.addEventListener('click', () => {
-              window.location.reload();
-            });
+            document.getElementById('btn-reload-sw')?.addEventListener('click', () => window.location.reload());
           }
         });
       });
-    } catch {
-      // Service worker registration skipped on unsupported context
-    }
+    } catch { /* ignore */ }
   });
 }
 
 async function boot() {
-  document.getElementById('nav-icon-calendar').innerHTML = ICONS.calendar;
-  document.getElementById('nav-icon-genealogy').innerHTML = ICONS.tree;
-  document.getElementById('nav-icon-notes').innerHTML = ICONS.notes;
-
   ctx.state = await Storage.loadAppState();
   ctx.calendar = createCalendarController(ctx);
   ctx.genealogy = createGenealogyController(ctx);
@@ -160,13 +160,16 @@ async function boot() {
     });
   }
 
-  document.querySelectorAll('.bottom-nav .nav-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-      activeTab = btn.getAttribute('data-tab');
+  window.addEventListener('popstate', () => {
+    if (activeScreen === 'genealogy') {
+      activeScreen = 'calendar';
       render();
-      window.scrollTo({ top: 0, behavior: 'instant' });
-    });
+    }
   });
+
+  if (window.location.hash === '#giapha') {
+    activeScreen = 'genealogy';
+  }
 
   setupIosInstallBanner();
   registerServiceWorker();

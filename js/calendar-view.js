@@ -1,6 +1,10 @@
 /**
- * Calendar, Full Traditional Almanac Day Detail, Notes & Ngày Giỗ Manager,
- * Main Settings Menu (Theme, Backup/Restore JSON, Apple Calendar .ics, About).
+ * 1:1 replica of Android MainActivity.java:
+ * - Hero Banner (left ☰ + Moon, right Gia phả + Sự kiện, Solar Day box + Lunar lines + 3 Countdown boxes)
+ * - Calendar Card (Month / Week / Year modes, swipe month, exact Android cell layout)
+ * - 5 Decorated Full Unabridged Almanac Detail Cards directly inline below calendar
+ * - Slide-in Left Drawer (exact 9 Android menu items + Version Footer)
+ * - Floating Action Button (+) to add notes
  */
 import * as Lunar from './lunar.js';
 import * as Almanac from './almanac.js';
@@ -9,348 +13,675 @@ import * as Storage from './storage.js';
 import * as Export from './export.js';
 import { ICONS, esc, moonPhaseSvg, openModal, toast } from './ui.js';
 
-export const APP_VERSION_NAME = '1.6.0-pwa';
-export const APP_VERSION_CODE = 41;
+export const APP_VERSION_NAME = '1.6.1-pwa';
+export const APP_VERSION_CODE = 42;
+
+function lunarMonthName(month) {
+  if (month === 1) return 'Giêng';
+  if (month === 12) return 'Chạp';
+  return String(month);
+}
+
+function shortFestival(festival) {
+  const map = {
+    'Tết Nguyên Đán': 'Nguyên Đán',
+    'Rằm tháng Giêng': 'Rằm T.Giêng',
+    'Tết Hàn Thực': 'Hàn Thực',
+    'Giỗ Tổ Hùng Vương': 'Giỗ Tổ',
+    'Lễ Phật Đản': 'Phật Đản',
+    'Tết Đoan Ngọ': 'Đoan Ngọ',
+    'Lễ Vu Lan': 'Vu Lan',
+    'Tết Trung Thu': 'Trung Thu',
+    'Tết Trùng Cửu': 'Trùng Cửu',
+    'Tết Hạ Nguyên': 'Hạ Nguyên',
+    'Ông Công Ông Táo': 'Ông Táo',
+    'Tết Dương lịch': 'Tết DL',
+    'Ngày Giải phóng': 'Giải phóng',
+    'Quốc tế Lao động': 'Lao động'
+  };
+  return map[festival] || festival;
+}
+
+function fmtDm(solar) {
+  return `${String(solar.d).padStart(2, '0')}/${String(solar.m).padStart(2, '0')}`;
+}
 
 export function createCalendarController(ctx) {
-  const today = Lunar.todaySolar();
-  let viewYear = today.y;
-  let viewMonth = today.m;
-  let selected = { ...today };
+  const today0 = Lunar.todaySolar();
+  let viewMode = 1; // 0 = week, 1 = month, 2 = year
+  let shownYear = today0.y;
+  let shownMonth = today0.m;
+  let selected = { ...today0 };
+  let shownWeekStart = Lunar.addDays(selected, -Lunar.dayOfWeekMon0(selected));
 
-  function getNotesOnDate(solar) {
-    const all = Family.allCalendarNotes(ctx.state.notes, ctx.state.members);
-    return all.filter(n => Family.noteOccursOn(n, solar));
+  function syncShownFromSelected() {
+    shownYear = selected.y;
+    shownMonth = selected.m;
+    shownWeekStart = Lunar.addDays(selected, -Lunar.dayOfWeekMon0(selected));
   }
 
-  function getUpcomingEvents(daysAhead = 45) {
-    const all = Family.allCalendarNotes(ctx.state.notes, ctx.state.members);
-    const out = [];
-    const now = Lunar.todaySolar();
-    for (let i = 0; i <= daysAhead; i++) {
-      const d = Lunar.addDays(now, i);
-      const fest = Lunar.festival(d);
-      if (fest) {
-        out.push({ solar: d, daysLeft: i, kind: 'fest', title: fest, sub: Lunar.fromSolar(d).shortText() + ' ÂL' });
-      }
-      for (const n of all) {
-        if (Family.noteOccursOn(n, d)) {
-          out.push({
-            solar: d,
-            daysLeft: i,
-            kind: n.isVirtualGio ? 'gio' : 'note',
-            title: n.title,
-            sub: n.detail || Family.describeNote(n),
-            note: n
-          });
-        }
-      }
+  function navStep(dir) {
+    if (viewMode === 0) {
+      shownWeekStart = Lunar.addDays(shownWeekStart, dir * 7);
+      selected = { ...shownWeekStart };
+    } else if (viewMode === 2) {
+      shownYear += dir;
+    } else {
+      const dt = new Date(shownYear, shownMonth - 1 + dir, 1);
+      shownYear = dt.getFullYear();
+      shownMonth = dt.getMonth() + 1;
     }
-    return out;
+    ctx.render();
   }
 
-  function renderCalendarTab(container) {
-    const info = Almanac.of(selected);
-    const now = Lunar.todaySolar();
-    const isTodaySelected = Lunar.sameSolar(selected, now);
-    const dayNotes = getNotesOnDate(selected);
-    const upcoming = getUpcomingEvents(45);
-    const nextTet = Lunar.nextTet(now);
-    const daysToTet = Lunar.daysBetween(now, nextTet);
-    const nextRam = Lunar.nextLunarDay(now, 15, true);
-    const nextM1 = Lunar.nextLunarDay(now, 1, true);
+  // ==================== LEFT SLIDE-IN DRAWER (Android exact) ====================
+  function openDrawer() {
+    const dim = document.getElementById('drawer-dim');
+    const panel = document.getElementById('drawer-panel');
+    if (!dim || !panel) return;
+    const today = Lunar.todaySolar();
+    const info = Almanac.of(today);
 
-    // Build month calendar cells (Monday-first 6 rows or 5 rows)
-    const firstOfMonth = Lunar.makeDate(viewYear, viewMonth, 1);
-    const lead = Lunar.dayOfWeekMon0(firstOfMonth);
-    const totalDays = Lunar.daysInMonth(viewYear, viewMonth);
-    const cellCount = lead + totalDays <= 35 ? 35 : 42;
+    const items = [
+      { id: 'd-fam', icon: 'tree', label: 'Gia phả dòng họ', hi: true },
+      { id: 'd-gio', icon: 'incense', label: 'Tổng hợp ngày giỗ', hi: true },
+      { id: 'd-ev', icon: 'star', label: 'Sự kiện trong tháng' },
+      { id: 'd-add', icon: 'add', label: 'Thêm ghi chú mới' },
+      { id: 'd-conv', icon: 'swap', label: 'Đổi ngày Âm ⇄ Dương' },
+      { id: 'd-ics', icon: 'bell', label: 'Đồng bộ vào lịch máy (.ics)' },
+      { id: 'd-bak', icon: 'download', label: 'Sao lưu / Khôi phục' },
+      { id: 'd-ios', icon: 'info', label: 'Cài lên màn hình chính iPhone' },
+      { id: 'd-set', icon: 'settings', label: 'Cài đặt & Giao diện' }
+    ];
+
+    panel.innerHTML = `
+      <div class="drawer-header">
+        <div class="drawer-brand">${ICONS.moon} <span>Lịch Âm &amp; Gia Phả</span></div>
+        <div class="drawer-sub">
+          ${esc(Lunar.weekdayNameVi(today))}, ${Lunar.formatSolarVi(today)}<br/>
+          ${esc(info.lunar.fullText())}
+        </div>
+      </div>
+      <div class="drawer-menu">
+        ${items.map(it => `
+          <button type="button" class="drawer-item ${it.hi ? 'highlight' : ''}" id="${it.id}">
+            ${ICONS[it.icon]}<span>${esc(it.label)}</span>
+          </button>
+        `).join('')}
+      </div>
+      <div class="drawer-footer">
+        ${ICONS.info}
+        <span>Phiên bản v${APP_VERSION_NAME} (Build ${APP_VERSION_CODE})</span>
+      </div>
+    `;
+
+    dim.classList.remove('hidden');
+    requestAnimationFrame(() => {
+      dim.classList.add('open');
+      panel.classList.add('open');
+    });
+
+    const close = () => {
+      dim.classList.remove('open');
+      panel.classList.remove('open');
+      setTimeout(() => dim.classList.add('hidden'), 220);
+    };
+    dim.onclick = close;
+
+    const bind = (id, fn) => {
+      panel.querySelector(`#${id}`)?.addEventListener('click', () => {
+        close();
+        setTimeout(fn, 180);
+      });
+    };
+    bind('d-fam', () => ctx.openGenealogy());
+    bind('d-gio', openNotesListDialog);
+    bind('d-ev', openMonthSummaryDialog);
+    bind('d-add', () => openNoteEditor(null, selected));
+    bind('d-conv', openConvertDialog);
+    bind('d-ics', () => {
+      const count = Export.exportAppleCalendarIcs(ctx.state, 8);
+      if (count > 0) toast(`Đã xuất ${count} sự kiện Ngày Giỗ & Ghi chú (.ics) cho 8 năm tới!`);
+      else toast('Chưa có ngày giỗ hoặc ghi chú nào để xuất.');
+    });
+    bind('d-bak', openBackupDialog);
+    bind('d-ios', openIosInstallGuide);
+    bind('d-set', openSettingsDialog);
+  }
+
+  // ==================== MAIN CALENDAR SCREEN (1:1 Android) ====================
+  function renderCalendarScreen(container) {
+    const today = Lunar.todaySolar();
+    const todayInfo = Almanac.of(today);
+    const tLunar = todayInfo.lunar;
+    const tFest = Lunar.festival(today);
+    const mung1 = Lunar.nextLunarDay(today, 1, false);
+    const ram = Lunar.nextLunarDay(today, 15, false);
+    const tet = Lunar.nextTet(Lunar.addDays(today, 1));
     const allNotes = Family.allCalendarNotes(ctx.state.notes, ctx.state.members);
 
-    let gridHtml = '';
-    for (let i = 0; i < cellCount; i++) {
-      const cellDate = Lunar.addDays(firstOfMonth, i - lead);
-      const inMonth = cellDate.m === viewMonth && cellDate.y === viewYear;
-      const dow = i % 7;
-      const isToday = Lunar.sameSolar(cellDate, now);
-      const isSel = Lunar.sameSolar(cellDate, selected);
-      const ld = Lunar.fromSolar(cellDate);
-      const isHD = Almanac.isHoangDaoDay(cellDate);
-      const fest = Lunar.festival(cellDate);
-      const notesHere = allNotes.filter(n => Family.noteOccursOn(n, cellDate));
-      const hasGio = notesHere.some(n => n.isVirtualGio);
-      const hasUserNote = notesHere.some(n => !n.isVirtualGio);
+    const lunarTopStr = `${tLunar.day} Tháng ${lunarMonthName(tLunar.month)}${tLunar.leap ? ' (N)' : ''} ÂL · ${todayInfo.canChiYear}`;
+    const hdText = `${todayInfo.isHoangDao ? 'Hoàng Đạo · ' : 'Hắc Đạo · '}${todayInfo.spiritName}${tFest ? ' · ' + shortFestival(tFest) : ''}`;
 
-      const lunarLbl = ld.day === 1 ? `${ld.day}/${ld.month}${ld.leap ? 'N' : ''}` : String(ld.day);
-      const lunarSpecial = ld.day === 1 || ld.day === 15;
+    let calTitle = `Tháng ${shownMonth} · ${shownYear}`;
+    if (viewMode === 0) {
+      const endW = Lunar.addDays(shownWeekStart, 6);
+      calTitle = `Tuần ${fmtDm(shownWeekStart)} – ${fmtDm(endW)}`;
+    } else if (viewMode === 2) {
+      calTitle = `Năm ${shownYear} · ${Lunar.canChiYear(shownYear)}`;
+    }
 
-      const classes = [
+    container.innerHTML = `
+      <!-- HERO BANNER CARD (1:1 Android) -->
+      <section class="hero-card">
+        <div class="hero-top">
+          <button type="button" class="circle-icon-hero" id="btn-drawer" aria-label="Menu">${ICONS.menu}</button>
+          <div class="hero-moon-top" title="${esc(todayInfo.moonPhaseName)}">
+            ${moonPhaseSvg(tLunar.day, todayInfo.monthLength, 34)}
+          </div>
+          <div class="hero-spacer"></div>
+          <button type="button" class="hero-pill-btn gold" id="btn-open-fam">${ICONS.tree}<span>Gia phả</span></button>
+          <button type="button" class="hero-pill-btn" id="btn-open-ev">${ICONS.star}<span>Sự kiện</span></button>
+        </div>
+
+        <div class="hero-main-row">
+          <div class="hero-day-stack">
+            <div class="hero-day-wd">${esc(Lunar.weekdayNameVi(today).toUpperCase())}</div>
+            <div class="hero-day-num">${today.d}</div>
+            <div class="hero-day-ym">Tháng ${today.m}/${today.y}</div>
+          </div>
+          <div class="hero-side-info">
+            <div class="hero-lunar-line">${esc(lunarTopStr)}</div>
+            <div class="hero-meta-line">Ngày ${esc(todayInfo.canChiDay)} · Tiết ${esc(todayInfo.tietKhiName)}</div>
+            <div class="hero-moon-text">${esc(todayInfo.moonPhaseName)}</div>
+            <div class="hero-hd-badge ${todayInfo.isHoangDao ? 'good' : ''}">
+              ${todayInfo.isHoangDao ? ICONS.star : ICONS.warning}
+              <span>${esc(hdText)}</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="hero-countdown">
+          <div class="hero-stat-box" data-jump-target="${mung1.y}-${mung1.m}-${mung1.d}">
+            <div class="hero-stat-lbl">MÙNG 1</div>
+            <div class="hero-stat-val">${fmtDm(mung1)}</div>
+            <div class="hero-stat-sub">còn ${Lunar.daysBetween(today, mung1)} ngày</div>
+          </div>
+          <div class="hero-stat-box" data-jump-target="${ram.y}-${ram.m}-${ram.d}">
+            <div class="hero-stat-lbl">RẰM</div>
+            <div class="hero-stat-val">${fmtDm(ram)}</div>
+            <div class="hero-stat-sub">còn ${Lunar.daysBetween(today, ram)} ngày</div>
+          </div>
+          <div class="hero-stat-box" data-jump-target="${tet.y}-${tet.m}-${tet.d}">
+            <div class="hero-stat-lbl">TẾT NGUYÊN ĐÁN</div>
+            <div class="hero-stat-val">${fmtDm(tet)}</div>
+            <div class="hero-stat-sub">còn ${Lunar.daysBetween(today, tet)} ngày</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- CALENDAR CARD (1:1 Android) -->
+      <section class="card" id="cal-card">
+        <div class="cal-nav">
+          <button type="button" class="circle-btn-soft" id="btn-nav-prev" aria-label="Trước">${ICONS.chevronLeft}</button>
+          <button type="button" class="today-pill" id="btn-nav-today">Hôm nay</button>
+          <button type="button" class="month-title-btn" id="btn-nav-jump">${esc(calTitle)}</button>
+          <button type="button" class="circle-btn-soft" id="btn-nav-next" aria-label="Sau">${ICONS.chevronRight}</button>
+        </div>
+
+        <div class="seg-pill-bar">
+          <button type="button" class="seg-pill-btn ${viewMode === 1 ? 'active' : ''}" data-vmode="1">Tháng</button>
+          <button type="button" class="seg-pill-btn ${viewMode === 0 ? 'active' : ''}" data-vmode="0">Tuần</button>
+          <button type="button" class="seg-pill-btn ${viewMode === 2 ? 'active' : ''}" data-vmode="2">Cả năm</button>
+        </div>
+
+        ${viewMode !== 2 ? `
+          <div class="cal-weekdays">
+            <span>T2</span><span>T3</span><span>T4</span><span>T5</span><span>T6</span><span>T7</span><span>CN</span>
+          </div>
+          <div class="cal-grid" id="cal-grid">${viewMode === 1 ? buildMonthCells(today, allNotes) : buildWeekCells(today, allNotes)}</div>
+          <div class="cal-legend-line">◆ Hoàng Đạo &nbsp;&nbsp;·&nbsp;&nbsp; ★ Giỗ / Lễ &nbsp;&nbsp;·&nbsp;&nbsp; ● Ghi chú</div>
+        ` : `
+          <div class="year-grid" id="year-grid">${buildYearGrid(today, allNotes)}</div>
+        `}
+      </section>
+
+      <!-- FULL UNABRIDGED INLINE DAY DETAIL (5 Decorated Cards, 1:1 Android) -->
+      <div id="detail-box">${buildInlineDetailHtml(allNotes)}</div>
+
+      <!-- FLOATING ACTION BUTTON (+) -->
+      <button type="button" class="fab" id="btn-cal-fab" aria-label="Thêm ghi chú">+</button>
+    `;
+
+    // Bind top hero & navigation
+    container.querySelector('#btn-drawer')?.addEventListener('click', openDrawer);
+    container.querySelector('#btn-open-fam')?.addEventListener('click', () => ctx.openGenealogy());
+    container.querySelector('#btn-open-ev')?.addEventListener('click', openMonthSummaryDialog);
+    container.querySelector('#btn-nav-prev')?.addEventListener('click', () => navStep(-1));
+    container.querySelector('#btn-nav-next')?.addEventListener('click', () => navStep(1));
+    container.querySelector('#btn-nav-jump')?.addEventListener('click', openJumpDialog);
+    container.querySelector('#btn-nav-today')?.addEventListener('click', () => {
+      selected = Lunar.todaySolar();
+      syncShownFromSelected();
+      ctx.render();
+    });
+    container.querySelector('#btn-cal-fab')?.addEventListener('click', () => openNoteEditor(null, selected));
+
+    container.querySelectorAll('[data-jump-target]').forEach(box => {
+      box.addEventListener('click', () => {
+        const [y, m, d] = box.getAttribute('data-jump-target').split('-').map(Number);
+        selected = { y, m, d };
+        shownYear = y;
+        shownMonth = m;
+        viewMode = 1;
+        ctx.render();
+        document.getElementById('cal-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    });
+
+    container.querySelectorAll('[data-vmode]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        viewMode = Number(btn.getAttribute('data-vmode'));
+        syncShownFromSelected();
+        ctx.render();
+      });
+    });
+
+    container.querySelectorAll('[data-cell-solar]').forEach(cell => {
+      cell.addEventListener('click', () => {
+        const [y, m, d] = cell.getAttribute('data-cell-solar').split('-').map(Number);
+        selected = { y, m, d };
+        shownYear = y;
+        shownMonth = m;
+        ctx.render();
+      });
+    });
+
+    container.querySelectorAll('[data-mini-month]').forEach(el => {
+      el.addEventListener('click', () => {
+        shownMonth = Number(el.getAttribute('data-mini-month'));
+        viewMode = 1;
+        ctx.render();
+      });
+    });
+
+    // Bind inline detail buttons
+    container.querySelector('#btn-inline-add-note')?.addEventListener('click', () => openNoteEditor(null, selected));
+    container.querySelectorAll('[data-inline-edit-note]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const nid = Number(btn.getAttribute('data-inline-edit-note'));
+        const found = allNotes.find(n => n.id === nid);
+        if (found) openNoteEditor(found);
+      });
+    });
+    container.querySelectorAll('[data-inline-open-fam]').forEach(btn => {
+      btn.addEventListener('click', () => ctx.openGenealogy());
+    });
+
+    // Swipe left/right on calendar card
+    const calCard = container.querySelector('#cal-card');
+    if (calCard) {
+      let sx = 0, sy = 0;
+      calCard.addEventListener('touchstart', (e) => {
+        if (e.touches.length === 1) { sx = e.touches[0].clientX; sy = e.touches[0].clientY; }
+      }, { passive: true });
+      calCard.addEventListener('touchend', (e) => {
+        if (e.changedTouches.length === 1) {
+          const dx = e.changedTouches[0].clientX - sx;
+          const dy = e.changedTouches[0].clientY - sy;
+          if (Math.abs(dx) > 64 && Math.abs(dx) > Math.abs(dy) * 1.5) navStep(dx < 0 ? 1 : -1);
+        }
+      }, { passive: true });
+    }
+  }
+
+  function buildMonthCells(today, allNotes) {
+    const first = Lunar.makeDate(shownYear, shownMonth, 1);
+    const offset = Lunar.dayOfWeekMon0(first);
+    const total = Lunar.daysInMonth(shownYear, shownMonth);
+    const rows = Math.ceil((offset + total) / 7);
+    let html = '';
+
+    for (let i = 0; i < rows * 7; i++) {
+      const date = Lunar.addDays(first, i - offset);
+      const inMonth = date.m === shownMonth && date.y === shownYear;
+      if (!inMonth) {
+        html += '<div class="cal-cell blank"></div>';
+        continue;
+      }
+      const l = Lunar.fromSolar(date);
+      const isToday = Lunar.sameSolar(date, today);
+      const isSel = Lunar.sameSolar(date, selected);
+      const fest = Lunar.festival(date);
+      const special = l.day === 1 || l.day === 15 || Boolean(fest);
+      const isHD = Almanac.isHoangDaoDay(date);
+      let hasNote = false;
+      let hasGio = false;
+      for (const n of allNotes) {
+        if (Family.noteOccursOn(n, date)) {
+          hasNote = true;
+          if (n.familyId) hasGio = true;
+        }
+      }
+
+      const lunarText = l.day === 1 ? `1/${l.month}${l.leap ? 'n' : ''}` : String(l.day);
+      let marker = hasGio ? '★ Giỗ'
+        : fest ? shortFestival(fest)
+          : l.day === 1 ? 'Mùng 1'
+            : l.day === 15 ? 'Rằm'
+              : hasNote ? '● Ghi chú' : '';
+      if (hasGio && fest) marker = `★ ${shortFestival(fest)}`;
+
+      const cls = [
         'cal-cell',
-        inMonth ? '' : 'other-month',
-        dow === 6 ? 'is-sun' : '',
-        dow === 5 ? 'is-sat' : '',
+        i % 7 === 6 ? 'is-sun' : '',
+        hasGio ? 'has-gio' : '',
         isToday ? 'is-today' : '',
         isSel ? 'is-selected' : ''
       ].filter(Boolean).join(' ');
 
-      gridHtml += `
-        <button type="button" class="${classes}" data-solar="${cellDate.y}-${cellDate.m}-${cellDate.d}">
-          <span class="cal-solar">${cellDate.d}</span>
-          <span class="cal-lunar ${lunarSpecial ? 'special' : ''}">${lunarLbl}</span>
-          <span class="cal-dots">
-            ${isHD ? '<span class="cal-dot hd"></span>' : ''}
-            ${hasGio ? '<span class="cal-dot gio"></span>' : ''}
-            ${hasUserNote ? '<span class="cal-dot note"></span>' : ''}
-            ${fest ? '<span class="cal-dot fest"></span>' : ''}
-          </span>
+      html += `
+        <button type="button" class="${cls}" data-cell-solar="${date.y}-${date.m}-${date.d}">
+          <div class="cal-cell-top">
+            ${isHD ? '<span class="cal-hd-diamond">◆</span>' : ''}
+            <span class="cal-solar">${date.d}</span>
+          </div>
+          <div class="cal-lunar ${special ? 'special' : ''}">${lunarText}</div>
+          <div class="cal-marker ${hasGio ? 'gio' : ''}">${esc(marker)}</div>
         </button>
       `;
     }
+    return html;
+  }
 
-    container.innerHTML = `
-      <section class="hero-card">
-        <div class="hero-top-row">
-          <div class="hero-left-meta">
-            <div class="hero-app-label">Lịch Vạn Niên · v${APP_VERSION_NAME}</div>
-          </div>
-          <div class="hero-right-tools">
-            <div class="hero-moon-wrap" title="${esc(info.moonPhaseName)}">
-              ${moonPhaseSvg(info.lunar.day, info.monthLength, 28)}
-            </div>
-            <button type="button" class="icon-btn-hero" id="btn-open-menu" aria-label="Menu">
-              ${ICONS.menu}
-            </button>
-          </div>
+  function buildWeekCells(today, allNotes) {
+    let html = '';
+    for (let i = 0; i < 7; i++) {
+      const date = Lunar.addDays(shownWeekStart, i);
+      const l = Lunar.fromSolar(date);
+      const isToday = Lunar.sameSolar(date, today);
+      const isSel = Lunar.sameSolar(date, selected);
+      const isHD = Almanac.isHoangDaoDay(date);
+      const fest = Lunar.festival(date);
+      const special = l.day === 1 || l.day === 15 || Boolean(fest);
+      const marks = [];
+      if (fest) marks.push(shortFestival(fest));
+      else if (l.day === 1) marks.push('Mùng 1');
+      else if (l.day === 15) marks.push('Rằm');
+      let hasGio = false;
+      for (const n of allNotes) {
+        if (Family.noteOccursOn(n, date)) {
+          if (n.familyId) hasGio = true;
+          marks.push(n.familyId ? '★ Giỗ' : '● Ghi chú');
+          break;
+        }
+      }
+      const lunarText = l.day === 1 ? `1/${l.month}${l.leap ? 'n' : ''}` : String(l.day);
+      const cls = ['cal-cell week-cell', i === 6 ? 'is-sun' : '', isToday ? 'is-today' : '', isSel ? 'is-selected' : ''].filter(Boolean).join(' ');
+      html += `
+        <button type="button" class="${cls}" data-cell-solar="${date.y}-${date.m}-${date.d}">
+          ${isHD ? '<div class="cal-hd-diamond" style="font-size:8px">◆</div>' : ''}
+          <div class="cal-solar">${date.d}</div>
+          <div class="cal-lunar ${special ? 'special' : ''}" style="font-size:11.5px">${lunarText}</div>
+          <div class="cal-marker ${hasGio ? 'gio' : ''}" style="font-size:8.5px;min-height:28px">${marks.map(esc).join('<br/>')}</div>
+        </button>
+      `;
+    }
+    return html;
+  }
+
+  function buildYearGrid(today, allNotes) {
+    const wd = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
+    let html = '';
+    for (let m = 1; m <= 12; m++) {
+      const first = Lunar.makeDate(shownYear, m, 1);
+      const offset = Lunar.dayOfWeekMon0(first);
+      const total = Lunar.daysInMonth(shownYear, m);
+      const rows = Math.ceil((offset + total) / 7);
+      const isCurM = shownYear === today.y && m === today.m;
+      let cells = wd.map((w, idx) => `<div class="mini-month-wd ${idx === 6 ? 'sun' : ''}">${w}</div>`).join('');
+      for (let i = 0; i < rows * 7; i++) {
+        const dNum = i - offset + 1;
+        if (dNum < 1 || dNum > total) {
+          cells += '<div></div>';
+        } else {
+          const dt = Lunar.makeDate(shownYear, m, dNum);
+          const l = Lunar.fromSolar(dt);
+          const isT = Lunar.sameSolar(dt, today);
+          const hasGio = allNotes.some(n => n.familyId && Family.noteOccursOn(n, dt));
+          const spec = l.day === 1 || l.day === 15 || Boolean(Lunar.festival(dt)) || hasGio;
+          cells += `<div class="mini-d ${isT ? 'today' : (spec ? 'special' : '')}">${dNum}${hasGio ? '★' : ''}</div>`;
+        }
+      }
+      html += `
+        <div class="mini-month" data-mini-month="${m}">
+          <div class="mini-month-title ${isCurM ? 'cur' : ''}">Tháng ${m}</div>
+          <div class="mini-month-days">${cells}</div>
         </div>
+      `;
+    }
+    return html;
+  }
 
-        <div class="hero-main-date" id="hero-open-detail">
+  function buildInlineDetailHtml(allNotes) {
+    const info = Almanac.of(selected);
+    const l = info.lunar;
+    const fest = Lunar.festival(selected);
+    const dayNotes = allNotes.filter(n => Family.noteOccursOn(n, selected));
+    const monthType = info.monthLength === 30 ? 'tháng đủ 30 ngày' : 'tháng thiếu 29 ngày';
+    const saoBad = info.saoRating === 'Xấu';
+    const trucBad = info.trucRating.startsWith('Xấu');
+    const kmBad = info.xuatHanhRating.startsWith('Xấu');
+
+    // Card 2 events
+    let evHtml = '';
+    if (fest) {
+      evHtml += `
+        <div class="info-line-box" style="background:var(--soft-gold);border-color:var(--gold-line)">
+          <span style="color:var(--gold)">${ICONS.star}</span>
           <div>
-            <div class="hero-solar-big">${selected.d}</div>
-            <div class="hero-solar-sub">${esc(Lunar.weekdayNameVi(selected))}, Tháng ${selected.m}/${selected.y}</div>
-          </div>
-          <div class="hero-lunar-box">
-            <div class="hero-lunar-big">${esc(info.lunar.shortText())} ÂL</div>
-            <div class="hero-lunar-canchi">Ngày ${esc(info.canChiDay)} · Tháng ${esc(info.canChiMonth)}</div>
-            <div class="hero-lunar-canchi">Năm ${esc(info.canChiYear)}</div>
+            <div style="font-weight:800;color:var(--gold)">Ngày lễ: ${esc(fest)}</div>
+            <div style="font-size:12.5px;color:var(--text-secondary);margin-top:3px">Dịp lễ truyền thống / kỷ niệm diễn ra vào ngày ${Lunar.formatSolarVi(selected)} (${esc(l.shortText())} ÂL).</div>
           </div>
         </div>
-
-        <div class="hero-moon-line">
-          <span>${esc(info.moonPhaseName)}</span>
-          <span>Tiết ${esc(info.tietKhiName)}</span>
-        </div>
-
-        <div class="hero-chips">
-          <span class="hero-chip ${info.isHoangDao ? 'good' : ''}">
-            ${info.isHoangDao ? '★ Hoàng Đạo' : '● Hắc Đạo'} · ${esc(info.spiritName)}
-          </span>
-          <span class="hero-chip">${esc(info.trucName)}</span>
-          <span class="hero-chip">Sao ${esc(info.saoName)}</span>
-          ${info.festival ? `<span class="hero-chip good">🎉 ${esc(info.festival)}</span>` : ''}
-        </div>
-      </section>
-
-      <section class="card card-gold" id="cal-swipe-zone">
-        <div class="cal-toolbar">
-          <div class="cal-nav-group">
-            <button type="button" class="icon-btn" id="btn-prev-month" aria-label="Tháng trước">${ICONS.chevronLeft}</button>
-            <button type="button" class="cal-month-btn" id="btn-pick-month">Tháng ${viewMonth} / ${viewYear}</button>
-            <button type="button" class="icon-btn" id="btn-next-month" aria-label="Tháng sau">${ICONS.chevronRight}</button>
-          </div>
-          <div class="cal-nav-group">
-            ${!isTodaySelected ? '<button type="button" class="btn-pill btn-accent-sm" id="btn-go-today">Hôm nay</button>' : ''}
-            <button type="button" class="btn-pill gold" id="btn-day-detail-quick" style="padding:6px 11px;font-size:12px;">Chi tiết</button>
+      `;
+    }
+    if (l.day === 1) {
+      evHtml += `
+        <div class="info-line-box">
+          <span style="color:var(--accent)">${ICONS.moon}</span>
+          <div>
+            <div style="font-weight:800;color:var(--accent)">Mùng 1 tháng ${lunarMonthName(l.month)}${l.leap ? ' nhuận' : ''} ÂL</div>
+            <div style="font-size:12.5px;color:var(--text-secondary);margin-top:3px">Ngày Sóc đầu tháng âm lịch — thích hợp thắp hương lễ gia tiên, cầu bình an và khởi sự tốt lành.</div>
           </div>
         </div>
-
-        <div class="cal-weekdays">
-          <span>T2</span><span>T3</span><span>T4</span><span>T5</span><span>T6</span><span>T7</span><span>CN</span>
-        </div>
-        <div class="cal-grid" id="cal-grid">${gridHtml}</div>
-
-        <div class="cal-legend">
-          <span><i class="cal-dot hd"></i> Hoàng đạo</span>
-          <span><i class="cal-dot gio"></i> Ngày giỗ</span>
-          <span><i class="cal-dot note"></i> Ghi chú</span>
-          <span><i class="cal-dot fest"></i> Ngày lễ</span>
-        </div>
-      </section>
-
-      ${dayNotes.length ? `
-        <section class="card">
-          <div class="section-hdr">
-            <span class="section-title">${ICONS.bell} Sự kiện ngày ${selected.d}/${selected.m}</span>
-            <button type="button" class="btn-pill btn-accent-sm" id="btn-add-note-day">+ Ghi chú</button>
+      `;
+    }
+    if (l.day === 15) {
+      evHtml += `
+        <div class="info-line-box">
+          <span style="color:var(--accent)">${ICONS.moon}</span>
+          <div>
+            <div style="font-weight:800;color:var(--accent)">Ngày Rằm tháng ${lunarMonthName(l.month)}${l.leap ? ' nhuận' : ''} ÂL</div>
+            <div style="font-size:12.5px;color:var(--text-secondary);margin-top:3px">Ngày Vọng trăng tròn — dịp cúng rằm, tưởng nhớ tổ tiên và giữ tâm thanh tịnh.</div>
           </div>
-          ${dayNotes.map(n => `
-            <div class="list-item" data-open-note="${n.id}">
-              <div style="flex:1;min-width:0">
-                <div style="font-weight:800;font-size:14px">${esc(n.title)}</div>
-                <div style="font-size:12px;color:var(--text-secondary);margin-top:2px">${esc(n.detail || Family.describeNote(n))}</div>
-              </div>
-              <span class="badge-pill ${n.isVirtualGio ? 'red' : 'jade'}">${n.isVirtualGio ? 'Ngày giỗ' : 'Ghi chú'}</span>
+        </div>
+      `;
+    }
+    for (const n of dayNotes) {
+      const isGio = Boolean(n.familyId);
+      evHtml += `
+        <div class="sub-block" style="background:${isGio ? 'var(--soft-red)' : 'var(--soft)'};border-color:${isGio ? 'var(--crimson)' : 'var(--line)'}">
+          <div class="sub-block-head" style="color:${isGio ? 'var(--crimson)' : 'var(--text)'}">
+            ${isGio ? ICONS.incense : ICONS.calendar}
+            <span>${esc(n.title)}</span>
+          </div>
+          <div style="font-size:13px;color:var(--text-secondary);margin-top:6px;white-space:pre-line">${esc(Family.describeNote(n) + (n.detail ? '\n' + n.detail : ''))}</div>
+          <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
+            <button type="button" class="btn-pill" style="background:var(--card);color:var(--accent);padding:6px 12px" data-inline-edit-note="${n.id}">${ICONS.edit} Sửa</button>
+            ${isGio ? `<button type="button" class="btn-pill" style="background:var(--card);color:var(--jade);padding:6px 12px" data-inline-open-fam="1">${ICONS.tree} Mở gia phả</button>` : ''}
+          </div>
+        </div>
+      `;
+    }
+    if (!evHtml) {
+      evHtml = '<div style="font-size:13px;color:var(--muted);margin-top:10px">Không có lễ hội, ngày giỗ hay ghi chú nào trong ngày này. Bấm "Thêm ghi chú" để tạo lịch nhắc riêng.</div>';
+    }
+
+    return `
+      <!-- CARD 1: TỔNG QUAN NGÀY & TỨ TRỤ CAN CHI -->
+      <section class="decorated-card">
+        <div class="detail-head">
+          <div style="flex:1;min-width:0">
+            <div class="detail-solar-title">${esc(Lunar.weekdayNameVi(selected))}, ngày ${Lunar.formatSolarVi(selected)}</div>
+            <div class="detail-lunar-full">Âm lịch: Ngày ${l.day} tháng ${lunarMonthName(l.month)}${l.leap ? ' (nhuận)' : ''} năm ${esc(info.canChiYear)} (${monthType})</div>
+            <div class="detail-moon-sub">${esc(info.moonPhaseName)} · ${esc(info.yearAnimal)} · Mệnh năm: ${esc(info.yearNapAm)}</div>
+          </div>
+          <div style="flex-shrink:0">${moonPhaseSvg(l.day, info.monthLength, 50)}</div>
+        </div>
+
+        <div class="hd-banner ${info.isHoangDao ? 'good' : ''}">
+          <span style="color:${info.isHoangDao ? 'var(--green)' : 'var(--crimson)'}">${info.isHoangDao ? ICONS.star : ICONS.warning}</span>
+          <div>
+            <div style="font-size:13px;font-weight:800;color:${info.isHoangDao ? 'var(--green)' : 'var(--crimson)'}">
+              ${info.isHoangDao ? 'NGÀY HOÀNG ĐẠO · ' : 'NGÀY HẮC ĐẠO · '}${esc(info.spiritName.toUpperCase())}
             </div>
-          `).join('')}
-        </section>
-      ` : ''}
+            <div style="font-size:12.5px;color:var(--text-secondary);margin-top:3px">${esc(info.spiritDesc)}</div>
+          </div>
+        </div>
 
-      <section class="quick-grid">
-        <div class="mini-card gold-tint" id="card-open-almanac" style="cursor:pointer">
-          <div class="mini-k">Ngũ hành · Nạp âm</div>
-          <div class="mini-v">${esc(info.dayNapAm)}</div>
-          <div class="mini-s">${esc(info.dayNapAmMeaning)}</div>
+        <div class="pillars-row">
+          <div class="pillar-box"><div class="pillar-lbl">NĂM</div><div class="pillar-val">${esc(info.canChiYear)}</div></div>
+          <div class="pillar-box"><div class="pillar-lbl">THÁNG</div><div class="pillar-val">${esc(info.canChiMonth)}</div></div>
+          <div class="pillar-box"><div class="pillar-lbl">NGÀY</div><div class="pillar-val">${esc(info.canChiDay)}</div></div>
+          <div class="pillar-box"><div class="pillar-lbl">GIỜ ĐẦU</div><div class="pillar-val">${esc(info.canChiHourTy)}</div></div>
         </div>
-        <div class="mini-card jade-tint" id="card-open-fengshui" style="cursor:pointer">
-          <div class="mini-k">Hướng xuất hành</div>
-          <div class="mini-v">Hỷ: ${esc(info.hyThan)}</div>
-          <div class="mini-s">Tài: ${esc(info.taiThan)}</div>
+
+        <div class="info-line-box">
+          <span style="color:var(--jade)">${ICONS.yinyang}</span>
+          <div>
+            <div style="font-size:13px;font-weight:800">Nạp Âm &amp; Ngũ Hành ngày</div>
+            <div style="font-size:12.5px;color:var(--text-secondary);margin-top:3px">
+              ${esc(info.dayNapAm)} (Hành ${esc(info.dayElement)} — ${esc(info.dayNapAmMeaning)})<br/>
+              ${esc(info.nguHanhRelation)}
+            </div>
+          </div>
         </div>
-        <div class="mini-card">
-          <div class="mini-k">Mùng 1 · Rằm kế tiếp</div>
-          <div class="mini-v">Rằm: ${nextRam.d}/${nextRam.m}</div>
-          <div class="mini-s">Mùng 1: ${nextM1.d}/${nextM1.m}</div>
-        </div>
-        <div class="mini-card">
-          <div class="mini-k">Đếm ngược Tết ÂL</div>
-          <div class="mini-v">${daysToTet === 0 ? 'Chúc Mừng Năm Mới!' : `Còn ${daysToTet} ngày`}</div>
-          <div class="mini-s">Tết ${Lunar.fromSolar(nextTet).year} (${nextTet.d}/${nextTet.m}/${nextTet.y})</div>
+
+        <div class="info-line-box">
+          <span style="color:var(--gold)">${ICONS.sun}</span>
+          <div>
+            <div style="font-size:13px;font-weight:800">Tiết khí: ${esc(info.tietKhiName)}</div>
+            <div style="font-size:12.5px;color:var(--text-secondary);margin-top:3px">${esc(info.tietKhiDesc)}</div>
+          </div>
         </div>
       </section>
 
-      <div class="quote-card">“${esc(info.quote)}”</div>
-
-      <section class="card">
-        <div class="section-hdr">
-          <span class="section-title">${ICONS.calendar} Sắp diễn ra (45 ngày tới)</span>
-          <button type="button" class="btn-pill" id="btn-month-events" style="padding:5px 10px;font-size:11.5px;">Sự kiện tháng</button>
+      <!-- CARD 2: SỰ KIỆN, NGÀY GIỖ & GHI CHÚ -->
+      <section class="decorated-card accent-crimson">
+        <div class="sec-hdr">
+          <div class="sec-hdr-badge" style="color:var(--crimson)">${ICONS.star}</div>
+          <div class="sec-hdr-title">Sự kiện, Ngày giỗ &amp; Ghi chú</div>
+          <button type="button" class="btn-pill" id="btn-inline-add-note" style="color:var(--accent);padding:6px 11px;font-size:12px">+ Thêm ghi chú</button>
         </div>
-        ${upcoming.length ? upcoming.slice(0, 6).map(ev => `
-          <div class="list-item" data-jump-solar="${ev.solar.y}-${ev.solar.m}-${ev.solar.d}">
-            <div style="flex:1;min-width:0">
-              <div style="font-weight:800;font-size:13.5px">${esc(ev.title)}</div>
-              <div style="font-size:11.5px;color:var(--muted)">${Lunar.formatSolarVi(ev.solar)} · ${esc(ev.sub)}</div>
-            </div>
-            <span class="badge-pill ${ev.kind === 'gio' ? 'red' : (ev.kind === 'fest' ? 'purple' : 'jade')}">
-              ${ev.daysLeft === 0 ? 'Hôm nay' : `Còn ${ev.daysLeft}n`}
-            </span>
+        ${evHtml}
+      </section>
+
+      <!-- CARD 3: GIỜ HOÀNG ĐẠO & HẮC ĐẠO -->
+      <section class="decorated-card accent-gold">
+        <div class="sec-hdr">
+          <div class="sec-hdr-badge" style="color:var(--gold)">${ICONS.clock}</div>
+          <div class="sec-hdr-title">Giờ Hoàng Đạo &amp; Hắc Đạo trong ngày</div>
+        </div>
+        <div style="font-size:12.5px;font-weight:800;color:var(--green);margin-top:10px">6 Giờ Hoàng Đạo (Tốt — nên chọn để xuất hành, khởi sự):</div>
+        <div class="hours-grid">
+          ${info.gioHoangDao.map(h => `<div class="hour-pill">${ICONS.star}<span>${esc(h)}</span></div>`).join('')}
+        </div>
+        <div style="font-size:12.5px;font-weight:800;color:var(--muted);margin-top:12px">6 Giờ Hắc Đạo (Cần thận trọng):</div>
+        <div style="font-size:12.5px;color:var(--text-secondary);margin-top:4px;line-height:1.5">${esc(info.gioHacDao.join('  ·  '))}</div>
+      </section>
+
+      <!-- CARD 4: SAO (28 TÚ), 12 TRỰC & PHONG THỦY XUẤT HÀNH -->
+      <section class="decorated-card accent-jade">
+        <div class="sec-hdr">
+          <div class="sec-hdr-badge" style="color:var(--jade)">${ICONS.compass}</div>
+          <div class="sec-hdr-title">Sao, Trực &amp; Phong Thủy Chi Tiết</div>
+        </div>
+
+        <div class="sub-block">
+          <div class="sub-block-head" style="color:${saoBad ? 'var(--crimson)' : 'var(--green)'}">${ICONS.star}<span style="color:var(--text)">Nhị Thập Bát Tú: Sao ${esc(info.saoName)} (${esc(info.saoFullName)})</span></div>
+          <div class="sub-badge" style="color:${saoBad ? 'var(--crimson)' : 'var(--green)'}">${esc(info.saoRating)} · Hành ${esc(info.saoElement)}</div>
+          <div style="font-size:13px;color:var(--text-secondary)">• Nên làm: ${esc(info.saoGood)}<br/>• Kiêng kỵ: ${esc(info.saoBad)}</div>
+        </div>
+
+        <div class="sub-block">
+          <div class="sub-block-head" style="color:${trucBad ? 'var(--crimson)' : 'var(--jade)'}">${ICONS.notes}<span style="color:var(--text)">Thập Nhị Trực: ${esc(info.trucName)}</span></div>
+          <div class="sub-badge" style="color:${trucBad ? 'var(--crimson)' : 'var(--jade)'}">${esc(info.trucRating)}</div>
+          <div style="font-size:13px;color:var(--text-secondary)">• Tốt cho: ${esc(info.trucGood)}<br/>• Không nên: ${esc(info.trucBad)}</div>
+        </div>
+
+        <div class="sub-block">
+          <div class="sub-block-head" style="color:var(--accent)">${ICONS.compass}<span style="color:var(--text)">Hướng Xuất Hành &amp; Tuổi Xung Khắc</span></div>
+          <div class="sub-badge" style="color:var(--accent)">Phong thủy ngày ${esc(info.canChiDay)}</div>
+          <div style="font-size:13px;color:var(--text-secondary)">
+            • Hướng Hỷ Thần (đón niềm vui, may mắn): ${esc(info.hyThan)}<br/>
+            • Hướng Tài Thần (đón tài lộc, cầu tài): ${esc(info.taiThan)}<br/>
+            • Hướng Hắc Thần (nên tránh): ${esc(info.hacThan)}<br/>
+            • Tuổi xung khắc trong ngày: ${esc(info.tuoiXung)}
           </div>
-        `).join('') : '<div style="font-size:13px;color:var(--muted);text-align:center;padding:8px 0">Chưa có ngày giỗ hoặc ghi chú nào trong 45 ngày tới.</div>'}
+        </div>
+
+        <div class="sub-block">
+          <div class="sub-block-head" style="color:${kmBad ? 'var(--crimson)' : 'var(--green)'}">${ICONS.home}<span style="color:var(--text)">Xuất Hành theo Khổng Minh: Ngày ${esc(info.xuatHanhName)}</span></div>
+          <div class="sub-badge" style="color:${kmBad ? 'var(--crimson)' : 'var(--green)'}">${esc(info.xuatHanhRating)}</div>
+          <div style="font-size:13px;color:var(--text-secondary)">${esc(info.xuatHanhDesc)}</div>
+        </div>
+
+        <div class="nghi-box">
+          <div class="sub-block-head" style="color:var(--green)">${ICONS.check}<span>VIỆC NÊN LÀM (NGHI)</span></div>
+          <div style="font-size:13px;color:var(--text);margin-top:6px">${esc(info.goodActions)}</div>
+        </div>
+
+        <div class="ky-box">
+          <div class="sub-block-head" style="color:var(--crimson)">${ICONS.warning}<span>VIỆC CẦN KIÊNG KỴ (KỴ)</span></div>
+          <div style="font-size:13px;color:var(--text);margin-top:6px">${esc(info.badActions)}</div>
+        </div>
+      </section>
+
+      <!-- CARD 5: CA DAO / DANH NGÔN MỖI NGÀY -->
+      <section class="decorated-card accent-gold">
+        <div class="quote-row">
+          <span style="color:var(--gold);flex-shrink:0;width:22px;height:22px">${ICONS.quote}</span>
+          <div class="quote-text">${esc(info.quote)}</div>
+        </div>
       </section>
     `;
-
-    // Bindings
-    container.querySelector('#btn-open-menu')?.addEventListener('click', openMainMenu);
-    container.querySelector('#hero-open-detail')?.addEventListener('click', () => openDayDetailModal(selected));
-    container.querySelector('#btn-day-detail-quick')?.addEventListener('click', () => openDayDetailModal(selected));
-    container.querySelector('#card-open-almanac')?.addEventListener('click', () => openDayDetailModal(selected));
-    container.querySelector('#card-open-fengshui')?.addEventListener('click', () => openDayDetailModal(selected));
-    container.querySelector('#btn-month-events')?.addEventListener('click', openMonthEventsModal);
-    container.querySelector('#btn-add-note-day')?.addEventListener('click', () => openNoteEditor(null, selected));
-
-    container.querySelector('#btn-prev-month')?.addEventListener('click', () => shiftMonth(-1));
-    container.querySelector('#btn-next-month')?.addEventListener('click', () => shiftMonth(1));
-    container.querySelector('#btn-pick-month')?.addEventListener('click', openMonthYearPicker);
-    container.querySelector('#btn-go-today')?.addEventListener('click', () => {
-      const t = Lunar.todaySolar();
-      selected = t;
-      viewYear = t.y;
-      viewMonth = t.m;
-      ctx.render();
-    });
-
-    container.querySelectorAll('.cal-cell').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const [y, m, d] = btn.getAttribute('data-solar').split('-').map(Number);
-        const tapped = { y, m, d };
-        if (Lunar.sameSolar(selected, tapped)) {
-          openDayDetailModal(tapped);
-        } else {
-          selected = tapped;
-          viewYear = y;
-          viewMonth = m;
-          ctx.render();
-        }
-      });
-    });
-
-    container.querySelectorAll('[data-open-note]').forEach(el => {
-      el.addEventListener('click', () => {
-        const id = Number(el.getAttribute('data-open-note'));
-        const all = Family.allCalendarNotes(ctx.state.notes, ctx.state.members);
-        const found = all.find(n => n.id === id);
-        if (found) openNoteEditor(found);
-      });
-    });
-
-    container.querySelectorAll('[data-jump-solar]').forEach(el => {
-      el.addEventListener('click', () => {
-        const [y, m, d] = el.getAttribute('data-jump-solar').split('-').map(Number);
-        selected = { y, m, d };
-        viewYear = y;
-        viewMonth = m;
-        ctx.render();
-        openDayDetailModal(selected);
-      });
-    });
-
-    // Horizontal swipe on calendar card to change month
-    const swipeZone = container.querySelector('#cal-swipe-zone');
-    if (swipeZone) {
-      let sx = 0, sy = 0;
-      swipeZone.addEventListener('touchstart', (e) => {
-        if (e.touches.length === 1) {
-          sx = e.touches[0].clientX;
-          sy = e.touches[0].clientY;
-        }
-      }, { passive: true });
-      swipeZone.addEventListener('touchend', (e) => {
-        if (e.changedTouches.length === 1) {
-          const dx = e.changedTouches[0].clientX - sx;
-          const dy = e.changedTouches[0].clientY - sy;
-          if (Math.abs(dx) > 54 && Math.abs(dx) > Math.abs(dy) * 1.4) {
-            shiftMonth(dx < 0 ? 1 : -1);
-          }
-        }
-      }, { passive: true });
-    }
   }
 
-  function shiftMonth(delta) {
-    const dt = new Date(viewYear, viewMonth - 1 + delta, 1);
-    viewYear = dt.getFullYear();
-    viewMonth = dt.getMonth() + 1;
-    ctx.render();
-  }
+  // ==================== DIALOGS (exact Android parity) ====================
 
-  function openMonthYearPicker() {
-    const months = Array.from({ length: 12 }, (_, i) => `<option value="${i + 1}" ${i + 1 === viewMonth ? 'selected' : ''}>Tháng ${i + 1}</option>`).join('');
+  function openJumpDialog() {
+    const months = Array.from({ length: 12 }, (_, i) => `<option value="${i + 1}" ${i + 1 === shownMonth ? 'selected' : ''}>Tháng ${i + 1}</option>`).join('');
     openModal({
       icon: 'calendar',
-      title: 'Chọn tháng & năm',
-      subtitle: 'Nhảy nhanh đến bất kỳ tháng nào từ 1900 đến 2100',
+      title: 'Nhảy đến Tháng / Năm',
+      subtitle: 'Chọn nhanh thời điểm muốn xem lịch',
       bodyHtml: `
         <div class="form-row">
-          <div class="form-group">
-            <label class="form-label">Tháng</label>
-            <select class="select" id="pick-m">${months}</select>
-          </div>
-          <div class="form-group">
-            <label class="form-label">Năm</label>
-            <input type="number" class="input" id="pick-y" min="1900" max="2100" value="${viewYear}" />
-          </div>
+          <div class="form-group"><label class="form-label">Tháng</label><select class="select" id="jm-m">${months}</select></div>
+          <div class="form-group"><label class="form-label">Năm</label><input type="number" class="input" id="jm-y" min="1900" max="2100" value="${shownYear}" /></div>
         </div>
       `,
       footerButtons: [
         { label: 'Hủy' },
         {
-          label: 'Chuyển tới',
+          label: 'Xem lịch',
           variant: 'primary',
           onClick({ close, body }) {
-            const m = Number(body.querySelector('#pick-m').value) || viewMonth;
-            const y = Math.min(2100, Math.max(1900, Number(body.querySelector('#pick-y').value) || viewYear));
-            viewMonth = m;
-            viewYear = y;
-            selected = Lunar.makeDate(y, m, Math.min(selected.d, Lunar.daysInMonth(y, m)));
+            shownMonth = Number(body.querySelector('#jm-m').value) || shownMonth;
+            shownYear = Math.min(2100, Math.max(1900, Number(body.querySelector('#jm-y').value) || shownYear));
+            selected = Lunar.makeDate(shownYear, shownMonth, Math.min(selected.d, Lunar.daysInMonth(shownYear, shownMonth)));
+            viewMode = 1;
             close();
             ctx.render();
           }
@@ -359,271 +690,196 @@ export function createCalendarController(ctx) {
     });
   }
 
-  function openDayDetailModal(solar) {
-    const info = Almanac.of(solar);
-    const notes = getNotesOnDate(solar);
-    const bodyHtml = `
-      <div class="almanac-block" style="background:var(--soft-gold);border-color:var(--gold-line)">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
-          <div>
-            <div style="font-size:18px;font-weight:800;color:var(--text)">${esc(info.lunar.fullText())}</div>
-            <div style="font-size:12.5px;color:var(--text-secondary);margin-top:2px">
-              ${esc(info.moonPhaseName)} · Tháng ${info.monthLength} ngày
-            </div>
-          </div>
-          <div style="flex-shrink:0">${moonPhaseSvg(info.lunar.day, info.monthLength, 40)}</div>
-        </div>
-        ${info.festival ? `<div style="margin-top:8px"><span class="badge-pill purple">🎉 ${esc(info.festival)}</span></div>` : ''}
-      </div>
-
-      ${notes.length ? `
-        <div class="almanac-block">
-          <div class="almanac-block-title">${ICONS.bell} Ngày giỗ &amp; Ghi chú hôm nay</div>
-          ${notes.map(n => `
-            <div class="list-item" data-detail-note="${n.id}">
-              <div style="flex:1;min-width:0">
-                <div style="font-weight:800;font-size:13.5px">${esc(n.title)}</div>
-                <div style="font-size:12px;color:var(--text-secondary)">${esc(n.detail || Family.describeNote(n))}</div>
-              </div>
-              <span class="badge-pill ${n.isVirtualGio ? 'red' : 'jade'}">${n.isVirtualGio ? 'Giỗ' : 'Ghi chú'}</span>
-            </div>
-          `).join('')}
-        </div>
-      ` : ''}
-
-      <div class="almanac-block">
-        <div class="almanac-block-title">${ICONS.calendar} Can Chi · Nạp Âm · Tiết Khí</div>
-        <div class="almanac-kv">
-          <div class="almanac-k">Năm</div><div class="almanac-v">${esc(info.canChiYear)} · ${esc(info.yearAnimal)} (${esc(info.yearNapAm)})</div>
-          <div class="almanac-k">Tháng</div><div class="almanac-v">${esc(info.canChiMonth)}</div>
-          <div class="almanac-k">Ngày</div><div class="almanac-v">${esc(info.canChiDay)} · Giờ đầu: ${esc(info.canChiHourTy)}</div>
-          <div class="almanac-k">Nạp âm ngày</div><div class="almanac-v">${esc(info.dayNapAm)} (${esc(info.dayElement)}) — ${esc(info.dayNapAmMeaning)}</div>
-          <div class="almanac-k">Ngũ hành</div><div class="almanac-v">${esc(info.nguHanhRelation)}</div>
-          <div class="almanac-k">Tiết khí</div><div class="almanac-v">${esc(info.tietKhiName)} — ${esc(info.tietKhiDesc)}</div>
-        </div>
-      </div>
-
-      <div class="almanac-block">
-        <div class="almanac-block-title">${ICONS.star} Ngày ${info.isHoangDao ? 'Hoàng Đạo' : 'Hắc Đạo'} · ${esc(info.spiritName)}</div>
-        <div style="font-size:13px;color:var(--text-secondary)">${esc(info.spiritDesc)}</div>
-      </div>
-
-      <div class="almanac-block">
-        <div class="almanac-block-title">${ICONS.clock} Giờ Hoàng Đạo (6 giờ tốt)</div>
-        <div class="hours-grid">
-          ${info.gioHoangDao.map(h => `<div class="hour-chip">★ ${esc(h)}</div>`).join('')}
-        </div>
-        <div class="almanac-block-title" style="margin-top:10px;color:var(--muted)">Giờ Hắc Đạo</div>
-        <div class="hours-grid">
-          ${info.gioHacDao.map(h => `<div class="hour-chip bad">${esc(h)}</div>`).join('')}
-        </div>
-      </div>
-
-      <div class="almanac-block">
-        <div class="almanac-block-title">${ICONS.sparkle} Trực &amp; Nhị Thập Bát Tú (28 Sao)</div>
-        <div class="almanac-kv">
-          <div class="almanac-k">${esc(info.trucName)}</div><div class="almanac-v">${esc(info.trucRating)}</div>
-          <div class="almanac-k">Trực nên</div><div class="almanac-v">${esc(info.trucGood)}</div>
-          <div class="almanac-k">Trực kỵ</div><div class="almanac-v">${esc(info.trucBad)}</div>
-          <div class="almanac-k">Sao ${esc(info.saoName)}</div><div class="almanac-v">${esc(info.saoFullName)} (Hành ${esc(info.saoElement)} · ${esc(info.saoRating)})</div>
-          <div class="almanac-k">Sao thuận</div><div class="almanac-v">${esc(info.saoGood)}</div>
-          <div class="almanac-k">Sao kỵ</div><div class="almanac-v">${esc(info.saoBad)}</div>
-        </div>
-      </div>
-
-      <div class="almanac-block">
-        <div class="almanac-block-title">${ICONS.compass} Phong Thủy &amp; Xuất Hành</div>
-        <div class="almanac-kv">
-          <div class="almanac-k">Hỷ Thần</div><div class="almanac-v">${esc(info.hyThan)}</div>
-          <div class="almanac-k">Tài Thần</div><div class="almanac-v">${esc(info.taiThan)}</div>
-          <div class="almanac-k">Hắc Thần</div><div class="almanac-v">${esc(info.hacThan)}</div>
-          <div class="almanac-k">Tuổi xung</div><div class="almanac-v">${esc(info.tuoiXung)}</div>
-          <div class="almanac-k">Khổng Minh</div><div class="almanac-v">${esc(info.xuatHanhName)} (${esc(info.xuatHanhRating)}) — ${esc(info.xuatHanhDesc)}</div>
-        </div>
-      </div>
-
-      <div class="almanac-block">
-        <div class="almanac-block-title" style="color:var(--green)">✓ Việc nên làm</div>
-        <div style="font-size:13px;color:var(--text);margin-bottom:8px">${esc(info.goodActions)}</div>
-        <div class="almanac-block-title" style="color:var(--crimson)">✕ Việc nên kiêng kỵ</div>
-        <div style="font-size:13px;color:var(--text-secondary)">${esc(info.badActions)}</div>
-      </div>
-    `;
-
+  function openConvertDialog() {
+    const s0 = selected;
+    const l0 = Lunar.fromSolar(s0);
     const modal = openModal({
-      icon: 'calendar',
-      title: `${Lunar.weekdayNameVi(solar)}, ${Lunar.formatSolarVi(solar)}`,
-      subtitle: `${info.lunar.shortText()} ÂL · Ngày ${info.canChiDay}`,
-      bodyHtml,
+      icon: 'swap',
+      title: 'Đổi ngày Dương ⇄ Âm lịch',
+      subtitle: 'Tra cứu chính xác theo lịch Việt Nam (UTC+7)',
+      bodyHtml: `
+        <div class="almanac-block">
+          <div class="almanac-block-title">Dương lịch → Âm lịch</div>
+          <div class="form-row-3">
+            <input type="number" class="input" id="cv-sd" min="1" max="31" value="${s0.d}" placeholder="Ngày"/>
+            <input type="number" class="input" id="cv-sm" min="1" max="12" value="${s0.m}" placeholder="Tháng"/>
+            <input type="number" class="input" id="cv-sy" min="1900" max="2100" value="${s0.y}" placeholder="Năm"/>
+          </div>
+          <div id="cv-s2l-out" style="margin-top:8px;font-weight:800;color:var(--crimson);font-size:13.5px"></div>
+        </div>
+
+        <div class="almanac-block" style="margin-bottom:0">
+          <div class="almanac-block-title">Âm lịch → Dương lịch</div>
+          <div class="form-row-3">
+            <input type="number" class="input" id="cv-ld" min="1" max="30" value="${l0.day}" placeholder="Ngày ÂL"/>
+            <input type="number" class="input" id="cv-lm" min="1" max="12" value="${l0.month}" placeholder="Tháng ÂL"/>
+            <input type="number" class="input" id="cv-ly" min="1900" max="2100" value="${l0.year}" placeholder="Năm ÂL"/>
+          </div>
+          <div id="cv-l2s-out" style="margin-top:8px;font-weight:800;color:var(--jade);font-size:13.5px"></div>
+        </div>
+      `,
       footerButtons: [
         {
-          label: '+ Thêm ghi chú ngày này',
+          label: 'Nhảy đến ngày Dương trên',
           variant: 'primary',
-          onClick({ close }) {
+          onClick({ close, body }) {
+            const d = Number(body.querySelector('#cv-sd').value) || 1;
+            const m = Number(body.querySelector('#cv-sm').value) || 1;
+            const y = Number(body.querySelector('#cv-sy').value) || today0.y;
+            selected = Lunar.makeDate(y, m, d);
+            syncShownFromSelected();
+            viewMode = 1;
             close();
-            openNoteEditor(null, solar);
+            ctx.render();
           }
         }
       ]
     });
 
-    modal.body.querySelectorAll('[data-detail-note]').forEach(el => {
-      el.addEventListener('click', () => {
-        const id = Number(el.getAttribute('data-detail-note'));
-        const all = Family.allCalendarNotes(ctx.state.notes, ctx.state.members);
-        const found = all.find(n => n.id === id);
-        if (found) {
-          modal.close();
-          openNoteEditor(found);
+    const updateS2L = () => {
+      const d = Number(modal.body.querySelector('#cv-sd').value) || 1;
+      const m = Number(modal.body.querySelector('#cv-sm').value) || 1;
+      const y = Number(modal.body.querySelector('#cv-sy').value) || 2026;
+      const s = Lunar.makeDate(y, m, d);
+      const l = Lunar.fromSolar(s);
+      modal.body.querySelector('#cv-s2l-out').textContent = `→ Âm lịch: ${l.fullText()} (${Lunar.weekdayNameVi(s)})`;
+    };
+    const updateL2S = () => {
+      const ld = Number(modal.body.querySelector('#cv-ld').value) || 1;
+      const lm = Number(modal.body.querySelector('#cv-lm').value) || 1;
+      const ly = Number(modal.body.querySelector('#cv-ly').value) || 2026;
+      let cur = Lunar.makeDate(ly, 1, 1);
+      const found = [];
+      for (let i = 0; i < 420; i++) {
+        const l = Lunar.fromSolar(cur);
+        if (l.year === ly && l.month === lm && l.day === ld) {
+          found.push(`${Lunar.formatSolarVi(cur)}${l.leap ? ' (tháng nhuận)' : ''}`);
         }
-      });
-    });
+        cur = Lunar.addDays(cur, 1);
+      }
+      modal.body.querySelector('#cv-l2s-out').textContent = found.length
+        ? `→ Dương lịch: ${found.join(' · ')}`
+        : 'Không tồn tại ngày âm lịch này trong năm đã chọn.';
+    };
+
+    ['#cv-sd', '#cv-sm', '#cv-sy'].forEach(sel => modal.body.querySelector(sel).addEventListener('input', updateS2L));
+    ['#cv-ld', '#cv-lm', '#cv-ly'].forEach(sel => modal.body.querySelector(sel).addEventListener('input', updateL2S));
+    updateS2L();
+    updateL2S();
   }
 
-  function openMonthEventsModal() {
+  function openMonthSummaryDialog() {
     const allNotes = Family.allCalendarNotes(ctx.state.notes, ctx.state.members);
-    const total = Lunar.daysInMonth(viewYear, viewMonth);
+    const total = Lunar.daysInMonth(shownYear, shownMonth);
     const items = [];
     for (let d = 1; d <= total; d++) {
-      const s = Lunar.makeDate(viewYear, viewMonth, d);
+      const s = Lunar.makeDate(shownYear, shownMonth, d);
+      const l = Lunar.fromSolar(s);
       const fest = Lunar.festival(s);
-      if (fest) items.push({ solar: s, title: fest, tag: 'Lễ Tết', cls: 'purple', sub: Lunar.fromSolar(s).shortText() + ' ÂL' });
+      if (fest) items.push({ s, title: fest, tag: 'Lễ Tết', cls: 'purple', sub: `${l.shortText()} ÂL` });
+      else if (l.day === 1) items.push({ s, title: `Mùng 1 tháng ${lunarMonthName(l.month)} ÂL`, tag: 'Mùng 1', cls: 'gold', sub: `${l.shortText()} ÂL` });
+      else if (l.day === 15) items.push({ s, title: `Rằm tháng ${lunarMonthName(l.month)} ÂL`, tag: 'Rằm', cls: 'gold', sub: `${l.shortText()} ÂL` });
       for (const n of allNotes) {
         if (Family.noteOccursOn(n, s)) {
-          items.push({
-            solar: s,
-            title: n.title,
-            tag: n.isVirtualGio ? 'Ngày giỗ' : 'Ghi chú',
-            cls: n.isVirtualGio ? 'red' : 'jade',
-            sub: n.detail || Family.describeNote(n)
-          });
+          items.push({ s, title: n.title, tag: n.isVirtualGio ? 'Ngày giỗ' : 'Ghi chú', cls: n.isVirtualGio ? 'red' : 'jade', sub: n.detail || Family.describeNote(n) });
         }
       }
     }
     const modal = openModal({
-      icon: 'bell',
-      title: `Sự kiện Tháng ${viewMonth}/${viewYear}`,
-      subtitle: `${items.length} sự kiện trong tháng`,
+      icon: 'star',
+      title: `Sự kiện Tháng ${shownMonth}/${shownYear}`,
+      subtitle: `${items.length} sự kiện · Chạm để nhảy tới ngày`,
       bodyHtml: items.length
         ? items.map(it => `
-            <div class="list-item" data-ev-day="${it.solar.d}">
+            <div class="list-item" data-sum-day="${it.s.d}">
               <div style="flex:1;min-width:0">
-                <div style="font-weight:800;font-size:14px">${esc(it.title)}</div>
-                <div style="font-size:12px;color:var(--muted)">${Lunar.formatSolarVi(it.solar)} · ${esc(it.sub)}</div>
+                <div style="font-weight:800;font-size:13.5px">${esc(it.title)}</div>
+                <div style="font-size:11.5px;color:var(--muted)">${Lunar.formatSolarVi(it.s)} · ${esc(it.sub)}</div>
               </div>
               <span class="badge-pill ${it.cls}">${it.tag}</span>
             </div>
           `).join('')
-        : '<div style="text-align:center;color:var(--muted);padding:20px 0">Không có ngày lễ, ngày giỗ hay ghi chú nào trong tháng này.</div>'
+        : '<div style="text-align:center;color:var(--muted);padding:18px 0">Không có sự kiện nào trong tháng này.</div>'
     });
-    modal.body.querySelectorAll('[data-ev-day]').forEach(el => {
+    modal.body.querySelectorAll('[data-sum-day]').forEach(el => {
       el.addEventListener('click', () => {
-        const day = Number(el.getAttribute('data-ev-day'));
-        selected = Lunar.makeDate(viewYear, viewMonth, day);
+        selected = Lunar.makeDate(shownYear, shownMonth, Number(el.getAttribute('data-sum-day')));
+        viewMode = 1;
         modal.close();
         ctx.render();
-        openDayDetailModal(selected);
       });
     });
   }
 
-  function renderNotesTab(container) {
-    const gioNotes = ctx.state.members
-      .filter(m => m.gioDay > 0 && m.gioMonth > 0)
-      .sort((a, b) => (a.gioMonth * 100 + a.gioDay) - (b.gioMonth * 100 + b.gioDay))
-      .map(m => Family.virtualGioNote(m));
-
-    const userNotes = [...ctx.state.notes];
+  function openNotesListDialog() {
     const now = Lunar.todaySolar();
+    const gioList = ctx.state.members
+      .filter(m => m.gioDay > 0 && m.gioMonth > 0)
+      .map(m => Family.virtualGioNote(m))
+      .sort((a, b) => (a.month * 100 + a.day) - (b.month * 100 + b.day));
+    const userNotes = [...ctx.state.notes];
 
-    container.innerHTML = `
-      <section class="clan-banner">
-        <div class="clan-banner-top">
-          <div>
-            <h1 class="clan-title">Ghi chú &amp; Lịch Ngày Giỗ</h1>
-            <div class="clan-sub">${gioNotes.length} ngày giỗ gia phả · ${userNotes.length} ghi chú cá nhân</div>
-          </div>
-          <button type="button" class="icon-btn-hero" id="btn-notes-menu" aria-label="Menu">${ICONS.menu}</button>
-        </div>
-        <div class="clan-stats-bar">
-          <div class="clan-actions-row">
-            <button type="button" class="chip-hero-btn" id="btn-export-ics">${ICONS.bell} Nạp Lịch iPhone (.ics)</button>
-            <button type="button" class="chip-hero-btn" id="btn-new-note">+ Thêm ghi chú</button>
-          </div>
-        </div>
-      </section>
-
-      <section class="card card-gold">
-        <div class="section-hdr">
-          <span class="section-title">${ICONS.star} Lịch Ngày Giỗ hằng năm (Âm lịch)</span>
-          <span class="badge-pill red">${gioNotes.length} ngày</span>
-        </div>
-        ${gioNotes.length ? gioNotes.map(n => {
-          const nextOcc = Family.nextNoteOccurrence(n, now);
-          const left = nextOcc ? Lunar.daysBetween(now, nextOcc) : null;
+    const modal = openModal({
+      icon: 'incense',
+      title: 'Tổng hợp Ngày giỗ & Ghi chú',
+      subtitle: `${gioList.length} ngày giỗ · ${userNotes.length} ghi chú cá nhân`,
+      bodyHtml: `
+        <div class="almanac-block-title">Ngày giỗ gia phả (Âm lịch)</div>
+        ${gioList.length ? gioList.map(n => {
+          const nxt = Family.nextNoteOccurrence(n, now);
+          const left = nxt ? Lunar.daysBetween(now, nxt) : null;
           return `
-            <div class="list-item" data-edit-gio="${n.familyId}">
+            <div class="list-item" data-dlg-gio="${n.familyId}">
               <div style="flex:1;min-width:0">
-                <div style="font-weight:800;font-size:14px">${esc(n.title)}</div>
-                <div style="font-size:12px;color:var(--text-secondary)">${n.day}/${n.month} ÂL${nextOcc ? ` · DL sắp tới: ${Lunar.formatSolarVi(nextOcc)}` : ''}</div>
-                ${n.detail ? `<div style="font-size:11.5px;color:var(--muted);margin-top:2px">${esc(n.detail)}</div>` : ''}
+                <div style="font-weight:800;font-size:13.5px;color:var(--crimson)">★ ${esc(n.title)}</div>
+                <div style="font-size:12px;color:var(--text-secondary)">${n.day}/${n.month} ÂL${nxt ? ` · DL sắp tới: ${Lunar.formatSolarVi(nxt)}` : ''}</div>
               </div>
-              <span class="badge-pill red">${left === 0 ? 'Hôm nay' : (left !== null ? `Còn ${left}n` : `${n.day}/${n.month}`)}</span>
+              <span class="badge-pill red">${left === 0 ? 'Hôm nay' : (left !== null ? `Còn ${left}n` : '')}</span>
             </div>
           `;
-        }).join('') : '<div style="font-size:13px;color:var(--muted);text-align:center;padding:12px 0">Ngày giỗ sẽ tự đồng bộ từ hồ sơ thành viên trong tab Gia Phả.</div>'}
-      </section>
+        }).join('') : '<div style="font-size:12.5px;color:var(--muted);margin-bottom:10px">Chưa có ngày giỗ nào.</div>'}
 
-      <section class="card">
-        <div class="section-hdr">
-          <span class="section-title">${ICONS.notes} Ghi chú &amp; Lịch nhắc cá nhân</span>
-          <span class="badge-pill jade">${userNotes.length} mục</span>
-        </div>
-        ${userNotes.length ? userNotes.map(n => {
-          const nextOcc = Family.nextNoteOccurrence(n, now);
-          const left = nextOcc ? Lunar.daysBetween(now, nextOcc) : null;
-          return `
-            <div class="list-item" data-edit-note="${n.id}">
-              <div style="flex:1;min-width:0">
-                <div style="font-weight:800;font-size:14px">${esc(n.title)}</div>
-                <div style="font-size:12px;color:var(--text-secondary)">${esc(Family.describeNote(n))}</div>
-                ${n.detail ? `<div style="font-size:11.5px;color:var(--muted);margin-top:2px">${esc(n.detail)}</div>` : ''}
-              </div>
-              ${left !== null ? `<span class="badge-pill jade">${left === 0 ? 'Hôm nay' : `Còn ${left}n`}</span>` : ''}
+        <div class="almanac-block-title" style="margin-top:12px">Ghi chú cá nhân</div>
+        ${userNotes.length ? userNotes.map(n => `
+          <div class="list-item" data-dlg-note="${n.id}">
+            <div style="flex:1;min-width:0">
+              <div style="font-weight:800;font-size:13.5px">${esc(n.title)}</div>
+              <div style="font-size:12px;color:var(--text-secondary)">${esc(Family.describeNote(n))}</div>
             </div>
-          `;
-        }).join('') : '<div style="font-size:13px;color:var(--muted);text-align:center;padding:12px 0">Chưa có ghi chú cá nhân. Bấm "+ Thêm ghi chú" để tạo mới.</div>'}
-      </section>
-
-      <div class="card" style="background:var(--soft-alt);border-color:color-mix(in srgb,var(--jade) 40%,transparent)">
-        <div style="font-size:12.5px;font-weight:800;color:var(--jade);margin-bottom:4px">Mẹo nhận chuông nhắc trên iPhone</div>
-        <div style="font-size:12px;color:var(--text-secondary)">
-          Bấm <strong>Nạp Lịch iPhone (.ics)</strong> để tự động tính sẵn lịch dương 8 năm tới cho toàn bộ Ngày Giỗ &amp; Ghi chú rồi thêm 1 chạm vào ứng dụng Lịch (Apple Calendar) — iPhone sẽ đổ chuông nhắc đúng giờ ngay cả khi không mở web.
-        </div>
-      </div>
-    `;
-
-    container.querySelector('#btn-notes-menu')?.addEventListener('click', openMainMenu);
-    container.querySelector('#btn-new-note')?.addEventListener('click', () => openNoteEditor(null, selected));
-    container.querySelector('#btn-export-ics')?.addEventListener('click', () => {
-      const count = Export.exportAppleCalendarIcs(ctx.state, 8);
-      if (count > 0) toast(`Đã xuất ${count} sự kiện (.ics) cho 8 năm tới!`);
-      else toast('Chưa có ngày giỗ hoặc ghi chú nào để xuất.');
+            <span class="badge-pill jade">Sửa</span>
+          </div>
+        `).join('') : '<div style="font-size:12.5px;color:var(--muted)">Chưa có ghi chú cá nhân nào.</div>'}
+      `,
+      footerButtons: [
+        {
+          label: 'Xuất lịch iPhone (.ics)',
+          variant: 'jade',
+          onClick() {
+            const c = Export.exportAppleCalendarIcs(ctx.state, 8);
+            toast(c ? `Đã xuất ${c} sự kiện (.ics) cho 8 năm!` : 'Chưa có dữ liệu để xuất.');
+          }
+        },
+        {
+          label: '+ Thêm ghi chú',
+          variant: 'primary',
+          onClick({ close }) {
+            close();
+            openNoteEditor(null, selected);
+          }
+        }
+      ]
     });
 
-    container.querySelectorAll('[data-edit-note]').forEach(el => {
+    modal.body.querySelectorAll('[data-dlg-gio]').forEach(el => {
       el.addEventListener('click', () => {
-        const id = Number(el.getAttribute('data-edit-note'));
-        const note = ctx.state.notes.find(n => n.id === id);
-        if (note) openNoteEditor(note);
+        const m = ctx.state.members.find(x => x.id === Number(el.getAttribute('data-dlg-gio')));
+        if (m) { modal.close(); openNoteEditor(Family.virtualGioNote(m)); }
       });
     });
-
-    container.querySelectorAll('[data-edit-gio]').forEach(el => {
+    modal.body.querySelectorAll('[data-dlg-note]').forEach(el => {
       el.addEventListener('click', () => {
-        const fid = Number(el.getAttribute('data-edit-gio'));
-        const m = ctx.state.members.find(x => x.id === fid);
-        if (m) openNoteEditor(Family.virtualGioNote(m));
+        const n = ctx.state.notes.find(x => x.id === Number(el.getAttribute('data-dlg-note')));
+        if (n) { modal.close(); openNoteEditor(n); }
       });
     });
   }
@@ -655,12 +911,8 @@ export function createCalendarController(ctx) {
         async onClick({ close }) {
           if (isGio) {
             const m = ctx.state.members.find(x => x.id === existing.familyId);
-            if (m) {
-              m.gioDay = 0;
-              m.gioMonth = 0;
-              await Storage.saveMembers(ctx.state.members);
-              toast('Đã xóa ngày giỗ khỏi hồ sơ thành viên');
-            }
+            if (m) { m.gioDay = 0; m.gioMonth = 0; await Storage.saveMembers(ctx.state.members); }
+            toast('Đã xóa ngày giỗ khỏi hồ sơ');
           } else {
             ctx.state.notes = ctx.state.notes.filter(x => x.id !== existing.id);
             await Storage.saveNotes(ctx.state.notes);
@@ -677,51 +929,28 @@ export function createCalendarController(ctx) {
       variant: 'primary',
       async onClick({ close, body }) {
         const title = body.querySelector('#n-title').value.trim();
-        if (!title) {
-          toast('Vui lòng nhập tiêu đề');
-          return;
-        }
+        if (!title) { toast('Vui lòng nhập tiêu đề'); return; }
         const lunar = isGio ? true : body.querySelector('#n-lunar').checked;
         const day = Math.min(31, Math.max(1, Number(body.querySelector('#n-day').value) || 1));
         const month = Math.min(12, Math.max(1, Number(body.querySelector('#n-month').value) || 1));
-        const year = Number(body.querySelector('#n-year').value) || new Date().getFullYear();
+        const year = Number(body.querySelector('#n-year').value) || today0.y;
         const repeat = isGio ? Family.REPEAT_YEARLY : Number(body.querySelector('#n-repeat').value);
         const advanceDays = Math.max(0, Number(body.querySelector('#n-adv').value) || 0);
         const [hour, minute] = (body.querySelector('#n-time').value || '19:00').split(':').map(Number);
-        const detail = body.querySelector('#n-detail').value.trim();
+        const detail = body.querySelector('#n-detail')?.value.trim() || '';
 
         if (isGio) {
           const m = ctx.state.members.find(x => x.id === existing.familyId);
           if (m) {
-            m.displayTitle = title;
-            m.gioDay = day;
-            m.gioMonth = month;
-            m.gioAdvance = advanceDays;
-            m.gioHour = hour || 0;
-            m.gioMinute = minute || 0;
+            m.displayTitle = title; m.gioDay = day; m.gioMonth = month;
+            m.gioAdvance = advanceDays; m.gioHour = hour || 0; m.gioMinute = minute || 0;
             await Storage.saveMembers(ctx.state.members);
-            toast('Đã cập nhật ngày giỗ trong hồ sơ gia phả');
+            toast('Đã cập nhật ngày giỗ trong gia phả');
           }
         } else {
-          const saved = {
-            id: existing ? existing.id : Date.now(),
-            title,
-            detail,
-            lunar,
-            day,
-            month,
-            year,
-            repeat,
-            advanceDays,
-            hour: hour || 0,
-            minute: minute || 0,
-            familyId: 0
-          };
-          if (existing) {
-            ctx.state.notes = ctx.state.notes.map(x => x.id === existing.id ? saved : x);
-          } else {
-            ctx.state.notes.push(saved);
-          }
+          const saved = { id: existing ? existing.id : Date.now(), title, detail, lunar, day, month, year, repeat, advanceDays, hour: hour || 0, minute: minute || 0, familyId: 0 };
+          if (existing) ctx.state.notes = ctx.state.notes.map(x => x.id === existing.id ? saved : x);
+          else ctx.state.notes.push(saved);
           await Storage.saveNotes(ctx.state.notes);
           toast(existing ? 'Đã cập nhật ghi chú' : 'Đã lưu ghi chú mới');
         }
@@ -734,31 +963,17 @@ export function createCalendarController(ctx) {
     openModal({
       icon: 'notes',
       title: existing ? (isGio ? 'Chỉnh sửa Ngày giỗ' : 'Chỉnh sửa ghi chú') : 'Thêm ghi chú mới',
-      subtitle: isGio ? 'Đồng bộ trực tiếp với hồ sơ thành viên trong Gia phả' : 'Hỗ trợ lặp hằng năm/tháng theo Âm lịch hoặc Dương lịch',
+      subtitle: isGio ? 'Đồng bộ trực tiếp với hồ sơ thành viên' : 'Lịch nhắc theo Âm lịch hoặc Dương lịch',
       bodyHtml: `
         <div class="form-group">
           <label class="form-label">Tiêu đề</label>
-          <input type="text" class="input" id="n-title" value="${esc(n.title)}" placeholder="Ví dụ: Giỗ Ông nội, Sinh nhật, Cúng Rằm..." />
+          <input type="text" class="input" id="n-title" value="${esc(n.title)}" placeholder="Ví dụ: Giỗ Ông nội, Cúng Rằm..." />
         </div>
-        ${!isGio ? `
-          <label class="switch-row">
-            <span style="font-weight:700;font-size:13.5px">Tính theo Âm lịch</span>
-            <input type="checkbox" id="n-lunar" ${n.lunar ? 'checked' : ''} />
-          </label>
-        ` : ''}
+        ${!isGio ? `<label class="switch-row"><span style="font-weight:700;font-size:13.5px">Tính theo Âm lịch</span><input type="checkbox" id="n-lunar" ${n.lunar ? 'checked' : ''} /></label>` : ''}
         <div class="form-row-3">
-          <div class="form-group">
-            <label class="form-label">Ngày</label>
-            <input type="number" class="input" id="n-day" min="1" max="31" value="${n.day}" />
-          </div>
-          <div class="form-group">
-            <label class="form-label">Tháng</label>
-            <input type="number" class="input" id="n-month" min="1" max="12" value="${n.month}" />
-          </div>
-          <div class="form-group">
-            <label class="form-label">Năm</label>
-            <input type="number" class="input" id="n-year" min="1900" max="2100" value="${n.year}" ${isGio ? 'disabled' : ''} />
-          </div>
+          <div class="form-group"><label class="form-label">Ngày</label><input type="number" class="input" id="n-day" min="1" max="31" value="${n.day}" /></div>
+          <div class="form-group"><label class="form-label">Tháng</label><input type="number" class="input" id="n-month" min="1" max="12" value="${n.month}" /></div>
+          <div class="form-group"><label class="form-label">Năm</label><input type="number" class="input" id="n-year" min="1900" max="2100" value="${n.year}" ${isGio ? 'disabled' : ''} /></div>
         </div>
         <div class="form-row-3">
           <div class="form-group">
@@ -769,113 +984,82 @@ export function createCalendarController(ctx) {
               <option value="0" ${n.repeat === 0 ? 'selected' : ''}>Một lần</option>
             </select>
           </div>
-          <div class="form-group">
-            <label class="form-label">Nhắc trước (ngày)</label>
-            <input type="number" class="input" id="n-adv" min="0" max="30" value="${n.advanceDays ?? 1}" />
-          </div>
-          <div class="form-group">
-            <label class="form-label">Giờ nhắc</label>
-            <input type="time" class="input" id="n-time" value="${timeVal}" />
-          </div>
+          <div class="form-group"><label class="form-label">Nhắc trước (ngày)</label><input type="number" class="input" id="n-adv" min="0" max="30" value="${n.advanceDays ?? 1}" /></div>
+          <div class="form-group"><label class="form-label">Giờ nhắc</label><input type="time" class="input" id="n-time" value="${timeVal}" /></div>
         </div>
-        ${!isGio ? `
-          <div class="form-group">
-            <label class="form-label">Nội dung chi tiết</label>
-            <textarea class="textarea" id="n-detail" placeholder="Ghi chú thêm...">${esc(n.detail)}</textarea>
-          </div>
-        ` : `<div style="font-size:12px;color:var(--muted)">Chi tiết ngày mất, pháp danh, mộ phần được quản lý trong hồ sơ thành viên.</div>`}
+        ${!isGio ? `<div class="form-group"><label class="form-label">Nội dung chi tiết</label><textarea class="textarea" id="n-detail">${esc(n.detail)}</textarea></div>` : ''}
       `,
       footerButtons
     });
   }
 
-  function openMainMenu() {
-    const mode = ctx.state.themeMode;
-    const modeText = mode === 1 ? 'Chế độ Sáng (tươi sáng)' : (mode === 2 ? 'Chế độ Tối (sang trọng)' : 'Tự động theo hệ thống');
+  function openBackupDialog() {
     const modal = openModal({
-      icon: 'menu',
-      title: 'Cài đặt & Tiện ích',
-      subtitle: `Lịch Âm & Gia Phả · v${APP_VERSION_NAME} (Build ${APP_VERSION_CODE})`,
+      icon: 'download',
+      title: 'Sao lưu / Khôi phục dữ liệu',
+      subtitle: 'Tương thích 100% file .json hai chiều với bản Android',
       bodyHtml: `
-        <button type="button" class="menu-card-btn" id="m-theme">
-          <div class="modal-hdr-icon">${ICONS.sun}</div>
-          <div>
-            <div class="menu-card-title">Giao diện Sáng / Tối</div>
-            <div class="menu-card-sub">Hiện tại: ${modeText} (chạm để đổi)</div>
-          </div>
-        </button>
-
-        <button type="button" class="menu-card-btn" id="m-backup">
+        <button type="button" class="menu-card-btn" id="bak-export">
           <div class="modal-hdr-icon">${ICONS.download}</div>
           <div>
-            <div class="menu-card-title">Sao lưu dữ liệu (.json)</div>
-            <div class="menu-card-sub">Xuất toàn bộ gia phả, ảnh đại diện &amp; ghi chú — tương thích 100% Android</div>
+            <div class="menu-card-title">Xuất file sao lưu (.json)</div>
+            <div class="menu-card-sub">Bao gồm toàn bộ gia phả, ảnh đại diện &amp; ghi chú</div>
           </div>
         </button>
-
-        <button type="button" class="menu-card-btn" id="m-restore">
+        <button type="button" class="menu-card-btn" id="bak-import">
           <div class="modal-hdr-icon">${ICONS.upload}</div>
           <div>
-            <div class="menu-card-title">Khôi phục từ file sao lưu (.json)</div>
-            <div class="menu-card-sub">Nhập trực tiếp file .json xuất từ điện thoại Android hoặc bản PWA</div>
+            <div class="menu-card-title">Khôi phục từ file .json</div>
+            <div class="menu-card-sub">Nạp trực tiếp file xuất từ điện thoại Android hoặc iPhone</div>
           </div>
         </button>
-
-        <button type="button" class="menu-card-btn" id="m-ics">
-          <div class="modal-hdr-icon">${ICONS.bell}</div>
-          <div>
-            <div class="menu-card-title">Xuất lịch Ngày Giỗ cho iPhone (.ics)</div>
-            <div class="menu-card-sub">Nạp 8 năm ngày giỗ &amp; ghi chú vào Apple Calendar để nhận chuông nhắc</div>
-          </div>
-        </button>
-
-        <button type="button" class="menu-card-btn" id="m-ios-guide">
-          <div class="modal-hdr-icon">${ICONS.info}</div>
-          <div>
-            <div class="menu-card-title">Hướng dẫn cài lên màn hình chính iPhone</div>
-            <div class="menu-card-sub">Chạy full-screen có icon riêng, dùng offline 100% không cần mạng</div>
-          </div>
-        </button>
-
-        <div class="almanac-block" style="margin-top:10px;margin-bottom:0">
-          <div class="almanac-block-title">${ICONS.info} Thông tin phiên bản</div>
-          <div style="font-size:12.5px;color:var(--text-secondary)">
-            <strong>Lịch Âm &amp; Gia Phả</strong> · Phiên bản <strong>${APP_VERSION_NAME}</strong> (Build <strong>${APP_VERSION_CODE}</strong>)<br/>
-            Lưu trữ nội bộ riêng tư (IndexedDB) trên thiết bị của bạn · Không gửi dữ liệu gia phả lên máy chủ.
-          </div>
-        </div>
       `
     });
-
-    modal.body.querySelector('#m-theme').addEventListener('click', async () => {
-      ctx.state.themeMode = (ctx.state.themeMode + 1) % 3;
-      await Storage.saveThemeMode(ctx.state.themeMode);
-      ctx.applyTheme();
-      modal.close();
-      openMainMenu();
-    });
-
-    modal.body.querySelector('#m-backup').addEventListener('click', () => {
+    modal.body.querySelector('#bak-export').addEventListener('click', () => {
       const json = Storage.exportBackupJson(ctx.state);
-      const dateTag = Lunar.formatSolarKey(Lunar.todaySolar());
-      Export.downloadBlob(json, `LichAm-Backup-${dateTag}.json`, 'application/json;charset=utf-8');
+      Export.downloadBlob(json, `LichAm-Backup-${Lunar.formatSolarKey(Lunar.todaySolar())}.json`, 'application/json;charset=utf-8');
       toast('Đã xuất file sao lưu .json (kèm ảnh đại diện)!');
     });
-
-    modal.body.querySelector('#m-restore').addEventListener('click', () => {
+    modal.body.querySelector('#bak-import').addEventListener('click', () => {
       modal.close();
       ctx.triggerRestoreBackup();
     });
+  }
 
-    modal.body.querySelector('#m-ics').addEventListener('click', () => {
-      const count = Export.exportAppleCalendarIcs(ctx.state, 8);
-      if (count > 0) toast(`Đã tạo file lịch .ics (${count} sự kiện cho 8 năm)!`);
-      else toast('Chưa có ngày giỗ hoặc ghi chú để xuất.');
-    });
-
-    modal.body.querySelector('#m-ios-guide').addEventListener('click', () => {
-      modal.close();
-      openIosInstallGuide();
+  function openSettingsDialog() {
+    const mode = ctx.state.themeMode;
+    openModal({
+      icon: 'settings',
+      title: 'Cài đặt & Giao diện',
+      subtitle: `Phiên bản v${APP_VERSION_NAME} (Build ${APP_VERSION_CODE})`,
+      bodyHtml: `
+        <div class="form-group">
+          <label class="form-label">Chế độ giao diện</label>
+          <select class="select" id="set-theme">
+            <option value="0" ${mode === 0 ? 'selected' : ''}>Tự động theo hệ thống</option>
+            <option value="1" ${mode === 1 ? 'selected' : ''}>Chế độ Sáng (tươi sáng, rực rỡ)</option>
+            <option value="2" ${mode === 2 ? 'selected' : ''}>Chế độ Tối (obsidian &amp; vàng đồng)</option>
+          </select>
+        </div>
+        <div class="almanac-block" style="margin-bottom:0;font-size:12.5px;color:var(--text-secondary)">
+          <strong>Lịch Âm &amp; Gia Phả</strong> · v${APP_VERSION_NAME} (Build ${APP_VERSION_CODE})<br/>
+          Dữ liệu lưu cục bộ an toàn trên máy (IndexedDB), hoạt động offline 100%.
+        </div>
+      `,
+      footerButtons: [
+        { label: 'Hủy' },
+        {
+          label: 'Lưu',
+          variant: 'primary',
+          async onClick({ close, body }) {
+            ctx.state.themeMode = Number(body.querySelector('#set-theme').value) || 0;
+            await Storage.saveThemeMode(ctx.state.themeMode);
+            ctx.applyTheme();
+            close();
+            ctx.render();
+          }
+        }
+      ]
     });
   }
 
@@ -883,31 +1067,21 @@ export function createCalendarController(ctx) {
     openModal({
       icon: 'info',
       title: 'Cài lên màn hình chính iPhone / iPad',
-      subtitle: 'Trải nghiệm full-screen như ứng dụng gốc, dùng offline 100%',
+      subtitle: 'Mở full-screen giống app gốc, dùng offline 100%',
       bodyHtml: `
-        <div class="almanac-block">
-          <div style="font-size:13.5px;line-height:1.6">
-            <strong>Bước 1:</strong> Mở đường link ứng dụng bằng trình duyệt <strong>Safari</strong> trên iPhone.<br/>
-            <strong>Bước 2:</strong> Chạm nút <strong>Chia sẻ (Share)</strong> — biểu tượng ô vuông có mũi tên hướng lên ở thanh dưới cùng Safari.<br/>
-            <strong>Bước 3:</strong> Cuộn xuống và chọn <strong>Thêm vào MH chính (Add to Home Screen)</strong>.<br/>
-            <strong>Bước 4:</strong> Bấm <strong>Thêm (Add)</strong> góc trên phải. Biểu tượng Lịch Âm sẽ xuất hiện ngay trên màn hình chính!
-          </div>
-        </div>
-        <div class="almanac-block" style="margin-bottom:0;background:var(--soft-gold);border-color:var(--gold-line)">
-          <div style="font-size:12.5px;color:var(--text-secondary)">
-            <strong>Mẹo chuyển dữ liệu từ Android sang iPhone:</strong> Trên app Android vào <em>Menu ☰ → Sao lưu dữ liệu</em> để xuất file <code>.json</code>, gửi sang iPhone rồi mở bản PWA chọn <em>Menu ☰ → Khôi phục từ file sao lưu</em>.
-          </div>
+        <div class="almanac-block" style="font-size:13.5px;line-height:1.6">
+          <strong>Bước 1:</strong> Mở link bằng trình duyệt <strong>Safari</strong> trên iPhone.<br/>
+          <strong>Bước 2:</strong> Chạm nút <strong>Chia sẻ (Share)</strong> ở thanh dưới cùng.<br/>
+          <strong>Bước 3:</strong> Chọn <strong>Thêm vào MH chính (Add to Home Screen)</strong> → bấm <strong>Thêm</strong>.
         </div>
       `
     });
   }
 
   return {
-    renderCalendarTab,
-    renderNotesTab,
-    openMainMenu,
+    renderCalendarScreen,
+    openDrawer,
     openIosInstallGuide,
-    openDayDetailModal,
     openNoteEditor
   };
 }
