@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <title>Lịch Âm &amp; Gia Phả</title>
+  <meta name="description" content="Lịch Vạn Niên Việt Nam, Hoàng Đạo, Phong Thủy &amp; Hệ thống Gia Phả chuyên nghiệp chạy offline trên iOS và Android." />
+
+  <!-- PWA & iOS Safari Full-Screen Support -->
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <meta name="theme-color" id="meta-theme-color" content="#1C1426" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Lịch Âm" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./icons/icon-180.png" />
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
+
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="bg-ornament" aria-hidden="true"></div>
+
+  <div id="app" class="app-shell">
+    <div id="ios-install-banner" class="ios-install-banner hidden"></div>
+    <div id="update-banner" class="update-banner hidden">
+      <span>Đã có bản cập nhật mới cho Lịch Âm &amp; Gia Phả</span>
+      <button type="button" id="btn-reload-sw" class="btn-pill btn-accent-sm">Cập nhật ngay</button>
+    </div>
+
+    <main id="main-view" class="main-view"></main>
+
+    <nav class="bottom-nav" aria-label="Điều hướng chính">
+      <button type="button" class="nav-btn active" data-tab="calendar">
+        <span class="nav-icon" id="nav-icon-calendar"></span>
+        <span class="nav-label">Lịch Âm</span>
+      </button>
+      <button type="button" class="nav-btn" data-tab="genealogy">
+        <span class="nav-icon" id="nav-icon-genealogy"></span>
+        <span class="nav-label">Gia Phả</span>
+      </button>
+      <button type="button" class="nav-btn" data-tab="notes">
+        <span class="nav-icon" id="nav-icon-notes"></span>
+        <span class="nav-label">Ghi chú &amp; Giỗ</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Hidden file inputs for backup restore, avatar upload, and AI document/camera scan -->
+  <input type="file" id="file-restore-json" accept=".json,application/json" class="sr-only" />
+  <input type="file" id="file-avatar-pick" accept="image/*" class="sr-only" />
+  <input type="file" id="file-ai-gallery" accept="image/*" class="sr-only" />
+  <input type="file" id="file-ai-camera" accept="image/*" capture="environment" class="sr-only" />
+
+  <!-- Stacked Modal Host (elevated, dimmed & blurred backdrop) -->
+  <div id="modal-root" class="modal-root" aria-live="polite"></div>
+
+  <!-- Toast Host -->
+  <div id="toast-root" class="toast-root" aria-live="polite"></div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
