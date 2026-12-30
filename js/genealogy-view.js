@@ -58,11 +58,13 @@ export function createGenealogyController(ctx) {
           <button type="button" class="circle-icon-hero" id="btn-edit-clan" style="width:34px;height:34px;color:var(--hero-gold)" title="Sửa thông tin dòng họ">${ICONS.edit}</button>
         </div>
 
-        <div class="clan-act-bar">
+        <div class="clan-act-col">
           <div class="clan-stats-text">${members.length} thành viên · ${maxGen} đời · ${gioCount} ngày giỗ</div>
-          <button type="button" class="hero-pill-btn" id="btn-excel">${ICONS.download}<span>Excel</span></button>
-          <button type="button" class="hero-pill-btn" id="btn-pdf">${ICONS.notes}<span>PDF</span></button>
-          <button type="button" class="hero-pill-btn gold" id="btn-ai" style="background:rgba(255,215,0,0.22)">${ICONS.sparkle}<span>AI</span></button>
+          <div class="clan-btn-row">
+            <button type="button" class="hero-pill-btn" id="btn-excel">${ICONS.download}<span>Excel</span></button>
+            <button type="button" class="hero-pill-btn" id="btn-pdf">${ICONS.notes}<span>PDF</span></button>
+            <button type="button" class="hero-pill-btn gold" id="btn-ai" style="background:rgba(255,215,0,0.22)">${ICONS.sparkle}<span>AI</span></button>
+          </div>
         </div>
       </section>
 

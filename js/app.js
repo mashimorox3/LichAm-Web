@@ -63,7 +63,7 @@ function triggerRestoreBackup() {
     const file = input.files?.[0];
     if (!file) return;
     try {
-      const text = await file.text();
+      const text = await Storage.readBackupFileText(file);
       const summary = Storage.inspectBackupJson(text);
       openModal({
         icon: 'upload',
@@ -99,7 +99,18 @@ function triggerRestoreBackup() {
         ]
       });
     } catch (err) {
-      toast('File không hợp lệ: ' + (err?.message || err));
+      openModal({
+        icon: 'warning',
+        title: 'Không đọc được file sao lưu',
+        subtitle: `${file.name} (${file.size} byte)`,
+        bodyHtml: `
+          <div class="almanac-block" style="margin-bottom:0;font-size:13px;line-height:1.55">
+            <strong>Chi tiết lỗi:</strong><br/>
+            ${esc(err?.message || String(err))}<br/><br/>
+            <span style="color:var(--muted);font-size:12px">Gợi ý: Hãy cập nhật app Android lên bản mới nhất rồi xuất lại file <code>.json</code> từ mục <strong>Menu ☰ → Sao lưu / Khôi phục</strong>.</span>
+          </div>
+        `
+      });
     }
   };
   input.click();
@@ -171,7 +182,6 @@ async function boot() {
     activeScreen = 'genealogy';
   }
 
-  setupIosInstallBanner();
   registerServiceWorker();
   render();
 }

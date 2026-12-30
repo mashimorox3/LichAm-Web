@@ -13,8 +13,8 @@ import * as Storage from './storage.js';
 import * as Export from './export.js';
 import { ICONS, esc, moonPhaseSvg, openModal, toast } from './ui.js';
 
-export const APP_VERSION_NAME = '1.6.1-pwa';
-export const APP_VERSION_CODE = 42;
+export const APP_VERSION_NAME = '1.6.2-pwa';
+export const APP_VERSION_CODE = 43;
 
 function lunarMonthName(month) {
   if (month === 1) return 'Giêng';
@@ -90,7 +90,6 @@ export function createCalendarController(ctx) {
       { id: 'd-conv', icon: 'swap', label: 'Đổi ngày Âm ⇄ Dương' },
       { id: 'd-ics', icon: 'bell', label: 'Đồng bộ vào lịch máy (.ics)' },
       { id: 'd-bak', icon: 'download', label: 'Sao lưu / Khôi phục' },
-      { id: 'd-ios', icon: 'info', label: 'Cài lên màn hình chính iPhone' },
       { id: 'd-set', icon: 'settings', label: 'Cài đặt & Giao diện' }
     ];
 
@@ -145,7 +144,6 @@ export function createCalendarController(ctx) {
       else toast('Chưa có ngày giỗ hoặc ghi chú nào để xuất.');
     });
     bind('d-bak', openBackupDialog);
-    bind('d-ios', openIosInstallGuide);
     bind('d-set', openSettingsDialog);
   }
 

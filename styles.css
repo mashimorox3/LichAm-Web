@@ -976,20 +976,29 @@ html, body {
 .clan-title { font-size: 18.5px; font-weight: 800; margin: 0; line-height: 1.2; }
 .clan-desc { font-size: 11.5px; color: var(--hero-sub); margin-top: 2px; }
 
-.clan-act-bar {
+.clan-act-col {
   display: flex;
-  align-items: center;
-  gap: 5px;
+  flex-direction: column;
+  gap: 8px;
   margin-top: 10px;
-  flex-wrap: wrap;
 }
 
 .clan-stats-text {
-  flex: 1;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 800;
   color: var(--hero-gold);
-  min-width: 120px;
+}
+
+.clan-btn-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: nowrap;
+}
+
+.clan-btn-row .hero-pill-btn {
+  flex: 1;
+  justify-content: center;
 }
 
 .gen-tabs-4 {

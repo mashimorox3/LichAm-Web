@@ -317,14 +317,104 @@ export function exportBackupJson(state) {
   }, null, 2);
 }
 
-export function inspectBackupJson(jsonText) {
-  const root = JSON.parse(jsonText);
-  if (!root || root.app !== 'LichAm' || !root.data) {
+export async function readBackupFileText(file) {
+  if (!file) throw new Error('Không có file được chọn');
+  if (file.size === 0) {
+    throw new Error('File rỗng (0 byte). Nếu file nằm trên iCloud/Drive/Zalo, hãy tải về máy trước khi chọn.');
+  }
+  let buf;
+  if (typeof file.arrayBuffer === 'function') {
+    buf = await file.arrayBuffer();
+  } else {
+    buf = await new Promise((resolve, reject) => {
+      const r = new FileReader();
+      r.onload = () => resolve(r.result);
+      r.onerror = () => reject(r.error || new Error('Không đọc được nội dung file'));
+      r.readAsArrayBuffer(file);
+    });
+  }
+  const bytes = new Uint8Array(buf);
+  let encoding = 'utf-8';
+  if (bytes.length >= 2 && bytes[0] === 0xFF && bytes[1] === 0xFE) encoding = 'utf-16le';
+  else if (bytes.length >= 2 && bytes[0] === 0xFE && bytes[1] === 0xFF) encoding = 'utf-16be';
+  return new TextDecoder(encoding).decode(bytes);
+}
+
+function parseBackupRoot(rawText) {
+  if (typeof rawText !== 'string') throw new Error('Nội dung file không phải văn bản JSON');
+  const s = rawText.replace(/\uFEFF/g, '').replace(/\u0000/g, '').trim();
+  if (!s) throw new Error('File rỗng');
+  if (s.startsWith('<?xml') || s.startsWith('<Workbook') || s.startsWith('<!doctype') || s.startsWith('<html')) {
+    throw new Error('Đây là file Excel/HTML, không phải file sao lưu .json. Vui lòng chọn file .json xuất từ mục "Sao lưu / Khôi phục".');
+  }
+  try {
+    return JSON.parse(s);
+  } catch (firstErr) {
+    // Auto-recover if Android's older "w" overwrite left trailing bytes after the closing '}'
+    const start = s.indexOf('{');
+    if (start >= 0) {
+      let depth = 0;
+      let inStr = false;
+      let escChar = false;
+      let end = -1;
+      for (let i = start; i < s.length; i++) {
+        const c = s[i];
+        if (inStr) {
+          if (escChar) escChar = false;
+          else if (c === '\\') escChar = true;
+          else if (c === '"') inStr = false;
+        } else {
+          if (c === '"') inStr = true;
+          else if (c === '{') depth++;
+          else if (c === '}') {
+            depth--;
+            if (depth === 0) { end = i; break; }
+          }
+        }
+      }
+      if (end > start) {
+        try {
+          return JSON.parse(s.slice(start, end + 1));
+        } catch { /* fall through */ }
+      }
+    }
+    throw new Error(`Lỗi cú pháp JSON: ${firstErr?.message || firstErr}`);
+  }
+}
+
+function extractArrayField(data, key) {
+  const val = data?.[key];
+  if (Array.isArray(val)) return val;
+  if (typeof val === 'string' && val.trim()) {
+    try {
+      const parsed = JSON.parse(val);
+      if (Array.isArray(parsed)) return parsed;
+    } catch { /* ignore */ }
+  }
+  return [];
+}
+
+function resolveBackupData(root) {
+  if (!root || typeof root !== 'object') {
     throw new Error('Không phải file sao lưu hợp lệ của ứng dụng Lịch Âm & Gia Phả');
   }
-  const data = root.data;
-  const notesArr = Array.isArray(data.notes) ? data.notes : [];
-  const membersArr = Array.isArray(data.family_members) ? data.family_members : [];
+  if (root.data && typeof root.data === 'object') {
+    const appTag = String(root.app || '').trim().toLowerCase();
+    if (!appTag || appTag === 'licham' || appTag.includes('lich')) {
+      return root.data;
+    }
+  }
+  if (root.family_members !== undefined || root.notes !== undefined) {
+    return root;
+  }
+  throw new Error('Không phải file sao lưu hợp lệ của ứng dụng Lịch Âm & Gia Phả');
+}
+
+export function inspectBackupJson(jsonText) {
+  const root = parseBackupRoot(jsonText);
+  const data = resolveBackupData(root);
+  const notesArr = extractArrayField(data, 'notes');
+  const membersArr = extractArrayField(data, 'family_members');
   const avatarCount = data.avatars && typeof data.avatars === 'object'
     ? Object.keys(data.avatars).length
     : 0;
@@ -334,15 +424,16 @@ export function inspectBackupJson(jsonText) {
     avatars: avatarCount,
     exportedAt: root.exportedAt || '',
     clanTitle: data.family_title || '',
-    raw: root
+    raw: root,
+    data
   };
 }
 
 export async function restoreBackupJson(jsonText) {
   const summary = inspectBackupJson(jsonText);
-  const data = summary.raw.data;
-  const members = (Array.isArray(data.family_members) ? data.family_members : []).map(Family.normalizeMember);
-  const notes = (Array.isArray(data.notes) ? data.notes : []).map(Family.normalizeNote);
+  const data = summary.data;
+  const members = extractArrayField(data, 'family_members').map(Family.normalizeMember);
+  const notes = extractArrayField(data, 'notes').map(Family.normalizeNote);
   const clan = {
     title: data.family_title || 'Gia phả dòng họ',
     desc: data.family_desc || '',
