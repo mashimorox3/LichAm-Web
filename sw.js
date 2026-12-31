@@ -1,4 +1,4 @@
-const CACHE_NAME = 'licham-pwa-v1.6.6-b47';
+const CACHE_NAME = 'licham-pwa-v1.6.7-b48';
 const ASSETS = [
   './',
   './index.html',

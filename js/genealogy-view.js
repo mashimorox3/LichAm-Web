@@ -83,13 +83,14 @@ export function createGenealogyController(ctx) {
         <div class="gen-tabs-4">
           <button type="button" class="gen-tab-btn ${activeTab === 0 ? 'active' : ''}" data-gtab="0">Danh sách</button>
           <button type="button" class="gen-tab-btn ${activeTab === 1 ? 'active' : ''}" data-gtab="1">Sơ đồ cây</button>
-          <button type="button" class="gen-tab-btn ${activeTab === 2 ? 'active' : ''}" data-gtab="2">Tổng quan</button>
+          <button type="button" class="gen-tab-btn ${activeTab === 2 ? 'active' : ''}" data-gtab="2">Xưng hô</button>
+          <button type="button" class="gen-tab-btn ${activeTab === 3 ? 'active' : ''}" data-gtab="3">Tổng quan</button>
         </div>
 
         <div id="gen-tab-body" style="flex:1;display:flex;flex-direction:column"></div>
       `}
 
-      ${'<button type="button" class="fab" id="btn-gen-fab" aria-label="Thêm thành viên">+</button>' : ''}
+      ${activeTab !== 2 ? '<button type="button" class="fab" id="btn-gen-fab" aria-label="Thêm thành viên">+</button>' : ''}
     `;
 
     container.querySelector('#btn-gen-back')?.addEventListener('click', () => ctx.openCalendar());
@@ -127,6 +128,7 @@ export function createGenealogyController(ctx) {
     if (body) {
       if (activeTab === 0) renderListTab(body, sides);
       else if (activeTab === 1) renderTreeTab(body);
+      else if (activeTab === 2) renderKinshipTab(body);
       else renderOverviewTab(body, sides);
     }
   }
@@ -436,10 +438,6 @@ export function createGenealogyController(ctx) {
             <div style="font-size:11px;color:var(--text-secondary)">${esc(b.name)} gọi ${esc(a.name)} là:</div>
             <div style="font-size:16.5px;font-weight:800;color:var(--jade);margin-top:5px">${esc(r.bCallsA)}</div>
           </div>
-        </div>
-        <div class="sub-block">
-          <div style="font-size:10.5px;font-weight:800;color:var(--muted)">CHUỖI QUAN HỆ HUYẾT THỐNG / HÔN NHÂN</div>
-          <div style="font-size:13px;margin-top:6px;line-height:1.5">${r.pathSteps.map(esc).join('<br/>')}</div>
         </div>
       `;
     };
