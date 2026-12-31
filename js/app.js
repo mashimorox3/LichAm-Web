@@ -140,9 +140,8 @@ function triggerRestoreBackup() {
         title: 'Không đọc được file sao lưu',
         subtitle: `${file.name} (${file.size} byte)`,
         bodyHtml: `
-          <div class="almanac-block" style="margin-bottom:0;font-size:13px;line-height:1.55">
-            <strong>Chi tiết lỗi:</strong><br/>
-            ${esc(err?.message || String(err))}
+          <div class="almanac-block" style="margin-bottom:0;font-size:13px;line-height:1.55;white-space:pre-line">
+            <strong>Chi tiết lỗi:</strong>\n${esc(err?.message || String(err))}
           </div>
         `,
         footerButtons: [

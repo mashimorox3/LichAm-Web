@@ -296,14 +296,44 @@ export function removeSpouseLink(all, idA, idB) {
 }
 
 /**
+ * Resolve the effective "Tôi" (Self) member ID cleanly when restoring older backups
+ * where family_self_id was exported as 0. Mirrors Android Family.loadClanInfo fallback
+ * without hardcoding any private personal name.
+ */
+export function resolveSelfId(members, selfId, selfName = '') {
+  if (!Array.isArray(members) || !members.length) return 0;
+  const numId = Number(selfId) || 0;
+  if (numId && members.some(m => m.id === numId)) return numId;
+
+  const targetName = String(selfName || '').trim().toLowerCase();
+  if (targetName) {
+    const byName = members.find(m => m.name.trim().toLowerCase() === targetName);
+    if (byName) return byName.id;
+  }
+
+  // Prefer an alive member marked "both" who already has parents linked (exact match for Self)
+  const aliveBothWithParents = members.find(m => m.side === 'both' && m.alive && (m.fatherId || m.motherId));
+  if (aliveBothWithParents) return aliveBothWithParents.id;
+
+  const aliveBoth = members.find(m => m.side === 'both' && m.alive);
+  if (aliveBoth) return aliveBoth.id;
+
+  const anyBoth = members.find(m => m.side === 'both');
+  if (anyBoth) return anyBoth.id;
+
+  return 0;
+}
+
+/**
  * Automatically classifies every member into Bên nội ("noi"), Bên ngoại ("ngoai"),
  * or Cả hai ("both") relative to Self. Exact 1:1 port of Family.computeSides.
  */
 export function computeSides(members, selfId) {
   const result = new Map();
   for (const m of members) result.set(m.id, normalizeSide(m.side));
+  const resolvedId = resolveSelfId(members, selfId);
   const map = byId(members);
-  const self = map.get(selfId);
+  const self = map.get(resolvedId);
   if (!self) return result;
 
   const selfBranch = new Set();

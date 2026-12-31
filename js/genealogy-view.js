@@ -349,11 +349,16 @@ export function createGenealogyController(ctx) {
     if (treeData.count) {
       const vp = host.querySelector('#tree-viewport');
       const stage = host.querySelector('#tree-stage');
-      activeTreeController = Tree.attachPanZoom(vp, stage, treeData.width, treeData.height, (id) => openMemberProfile(id));
+      activeTreeController = Tree.attachPanZoom(vp, stage, treeData.width, treeData.height, treeData.roots, (id) => openMemberProfile(id));
       host.querySelector('#btn-t-fit')?.addEventListener('click', () => activeTreeController?.fit());
       host.querySelector('#btn-t-in')?.addEventListener('click', () => activeTreeController?.zoomIn());
       host.querySelector('#btn-t-out')?.addEventListener('click', () => activeTreeController?.zoomOut());
-      host.querySelector('#btn-t-me')?.addEventListener('click', () => activeTreeController?.fit());
+      host.querySelector('#btn-t-me')?.addEventListener('click', () => {
+        const selfId = Family.resolveSelfId(ctx.state.members, ctx.state.clan.selfId, ctx.state.clan.selfName);
+        if (!activeTreeController?.centerOn(selfId)) {
+          toast('Thành viên "Tôi" không nằm trong nhánh đang lọc');
+        }
+      });
     }
   }
 

@@ -13,8 +13,8 @@ import * as Storage from './storage.js';
 import * as Export from './export.js';
 import { ICONS, esc, moonPhaseSvg, openModal, toast } from './ui.js';
 
-export const APP_VERSION_NAME = '1.6.3-pwa';
-export const APP_VERSION_CODE = 44;
+export const APP_VERSION_NAME = '1.6.4-pwa';
+export const APP_VERSION_CODE = 45;
 
 function lunarMonthName(month) {
   if (month === 1) return 'Giêng';

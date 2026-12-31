@@ -234,6 +234,13 @@ export async function loadAppState() {
   const notes = Array.isArray(notesRaw) ? notesRaw.map(Family.normalizeNote) : [];
   const clan = clanRaw ? { ...Family.defaultClanInfo(), ...clanRaw } : Family.defaultClanInfo();
 
+  // Auto-heal selfId if an older backup restored family_self_id = 0
+  const healedSelfId = Family.resolveSelfId(members, clan.selfId, clan.selfName);
+  if (healedSelfId && healedSelfId !== clan.selfId) {
+    clan.selfId = healedSelfId;
+    saveClanInfo(clan).catch(() => {});
+  }
+
   return {
     members,
     notes,
@@ -317,14 +324,8 @@ export function exportBackupJson(state) {
   }, null, 2);
 }
 
-export async function readBackupFileText(file) {
-  if (!file) throw new Error('Không có file được chọn');
-
-  // Note: Do NOT reject on file.size === 0 upfront! Some Android/iOS ContentProviders
-  // (Zalo, Drive, Mi File Manager) report File.size === 0 even when bytes ARE readable.
-  let text = '';
-
-  // Method 1: arrayBuffer() with UTF-8 / UTF-16 BOM detection
+async function tryReadTextOnce(file, log) {
+  // 1. arrayBuffer() with UTF-8 / UTF-16 BOM detection
   if (typeof file.arrayBuffer === 'function') {
     try {
       const buf = await file.arrayBuffer();
@@ -333,35 +334,86 @@ export async function readBackupFileText(file) {
         let encoding = 'utf-8';
         if (bytes.length >= 2 && bytes[0] === 0xFF && bytes[1] === 0xFE) encoding = 'utf-16le';
         else if (bytes.length >= 2 && bytes[0] === 0xFE && bytes[1] === 0xFF) encoding = 'utf-16be';
-        text = new TextDecoder(encoding).decode(bytes);
+        const decoded = new TextDecoder(encoding).decode(bytes);
+        if (decoded.replace(/\uFEFF|\u0000/g, '').trim()) return decoded;
       }
-    } catch { /* fallback below */ }
+      log.push(`arrayBuffer:${buf ? buf.byteLength : 'null'}`);
+    } catch (e) { log.push(`arrayBuffer:err`); }
   }
 
-  // Method 2: native file.text()
-  if (!text && typeof file.text === 'function') {
+  // 2. file.slice(0).text() (forces fresh stream read on some Android SAF providers)
+  if (typeof file.slice === 'function') {
     try {
-      text = await file.text();
-    } catch { /* fallback below */ }
+      const sliced = file.slice(0, file.size > 0 ? file.size : 64 * 1024 * 1024);
+      const t = await sliced.text();
+      if (t && t.replace(/\uFEFF|\u0000/g, '').trim()) return t;
+      log.push(`slice:${t ? t.length : 0}`);
+    } catch (e) { log.push(`slice:err`); }
   }
 
-  // Method 3: classic FileReader.readAsText()
+  // 3. native file.text()
+  if (typeof file.text === 'function') {
+    try {
+      const t = await file.text();
+      if (t && t.replace(/\uFEFF|\u0000/g, '').trim()) return t;
+      log.push(`text:${t ? t.length : 0}`);
+    } catch (e) { log.push(`text:err`); }
+  }
+
+  // 4. new Response(file).arrayBuffer()
+  if (typeof Response === 'function') {
+    try {
+      const buf = await new Response(file).arrayBuffer();
+      if (buf && buf.byteLength > 0) {
+        const decoded = new TextDecoder('utf-8').decode(new Uint8Array(buf));
+        if (decoded.replace(/\uFEFF|\u0000/g, '').trim()) return decoded;
+      }
+      log.push(`response:${buf ? buf.byteLength : 'null'}`);
+    } catch (e) { log.push(`response:err`); }
+  }
+
+  // 5. classic FileReader.readAsText()
+  try {
+    const t = await new Promise((resolve, reject) => {
+      const r = new FileReader();
+      r.onload = () => resolve(typeof r.result === 'string' ? r.result : '');
+      r.onerror = () => reject(r.error || new Error('FileReader lỗi'));
+      r.readAsText(file, 'UTF-8');
+    });
+    if (t && t.replace(/\uFEFF|\u0000/g, '').trim()) return t;
+    log.push(`reader:${t ? t.length : 0}`);
+  } catch (e) { log.push(`reader:err`); }
+
+  // 6. fetch(URL.createObjectURL(file))
+  if (typeof URL?.createObjectURL === 'function') {
+    let objUrl = '';
+    try {
+      objUrl = URL.createObjectURL(file);
+      const res = await fetch(objUrl);
+      const t = await res.text();
+      if (t && t.replace(/\uFEFF|\u0000/g, '').trim()) return t;
+      log.push(`blobUrl:${t ? t.length : 0}`);
+    } catch (e) { log.push(`blobUrl:err`); }
+    finally { if (objUrl) URL.revokeObjectURL(objUrl); }
+  }
+  return '';
+}
+
+export async function readBackupFileText(file) {
+  if (!file) throw new Error('Không có file được chọn');
+  const diag = [];
+  let text = await tryReadTextOnce(file, diag);
   if (!text) {
-    try {
-      text = await new Promise((resolve, reject) => {
-        const r = new FileReader();
-        r.onload = () => resolve(typeof r.result === 'string' ? r.result : '');
-        r.onerror = () => reject(r.error || new Error('FileReader lỗi'));
-        r.readAsText(file, 'UTF-8');
-      });
-    } catch { /* ignore */ }
+    // Wait briefly and retry once for lazy cloud/SAF providers (Drive/Zalo/iCloud)
+    await new Promise(r => setTimeout(r, 180));
+    text = await tryReadTextOnce(file, diag);
   }
 
   if (!text || !text.replace(/\uFEFF|\u0000/g, '').trim()) {
     throw new Error(
-      'Trình duyệt chỉ nhận được 0 byte từ file này. ' +
-      'Nguyên nhân thường gặp: file thực sự bị rỗng lúc lưu cũ hoặc chưa tải xong từ Zalo/Drive/iCloud về bộ nhớ máy. ' +
-      'Hãy cập nhật app Android lên v1.6.2 rồi dùng "Chia sẻ file .json" (hoặc "Sao chép mã sao lưu" và dán trực tiếp).'
+      `Trình duyệt không đọc được dữ liệu từ file (${diag.join(', ')}).\n` +
+      'Trường hợp hay gặp trên Android/Xiaomi: trình duyệt bị chặn quyền đọc file .json trực tiếp từ Zalo/Mi File Manager.\n' +
+      'Cách khắc phục nhanh nhất: mở ứng dụng "Tệp" (Files) của hệ thống để chọn file, hoặc dùng nút "Sao chép mã sao lưu" trên app Android rồi dán vào mục "Dán mã sao lưu (JSON)".'
     );
   }
   return text;
@@ -461,13 +513,19 @@ export async function restoreBackupJson(jsonText) {
   const data = summary.data;
   const members = extractArrayField(data, 'family_members').map(Family.normalizeMember);
   const notes = extractArrayField(data, 'notes').map(Family.normalizeNote);
+  const resolvedSelfId = Family.resolveSelfId(
+    members,
+    data.family_self_id,
+    data.family_self_name
+  );
   const clan = {
     title: data.family_title || 'Gia phả dòng họ',
     desc: data.family_desc || '',
     origin: data.family_origin || '',
     ancestralHall: data.family_hall || '',
     precepts: data.family_precepts || Family.defaultClanInfo().precepts,
-    selfId: Number(data.family_self_id) || 0
+    selfId: resolvedSelfId,
+    selfName: String(data.family_self_name || '').trim()
   };
   const themeMode = Number(data.theme_mode) || 0;
   const builtinReminders = data.builtin_reminders !== undefined ? Boolean(data.builtin_reminders) : true;
