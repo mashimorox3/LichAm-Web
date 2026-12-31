@@ -125,8 +125,8 @@ function openPasteRestoreModal() {
   });
 }
 
-function triggerRestoreBackup() {
-  const input = document.getElementById('file-restore-json');
+function triggerRestoreBackup(useAny = false) {
+  const input = document.getElementById(useAny ? 'file-restore-any' : 'file-restore-json');
   input.value = '';
   input.onchange = async () => {
     const file = input.files?.[0];
@@ -135,16 +135,31 @@ function triggerRestoreBackup() {
       const text = await Storage.readBackupFileText(file);
       confirmAndRestoreText(text, file.name);
     } catch (err) {
+      const mime = file.type || '(không rõ MIME)';
+      const mod = file.lastModified ? new Date(file.lastModified).toLocaleString('vi-VN') : '(không rõ)';
       openModal({
         icon: 'warning',
         title: 'Không đọc được file sao lưu',
         subtitle: `${file.name} (${file.size} byte)`,
         bodyHtml: `
-          <div class="almanac-block" style="margin-bottom:0;font-size:13px;line-height:1.55;white-space:pre-line">
-            <strong>Chi tiết lỗi:</strong>\n${esc(err?.message || String(err))}
+          <div class="almanac-block" style="margin-bottom:0;font-size:12.5px;line-height:1.55;white-space:pre-line">
+            <strong>Thông tin file trình duyệt nhận được:</strong>
+            • Loại: ${esc(mime)}
+            • Dung lượng: ${file.size} byte
+            • Thời điểm sửa: ${esc(mod)}
+
+            <strong>Chi tiết lỗi:</strong>
+            ${esc(err?.message || String(err))}
           </div>
         `,
         footerButtons: [
+          {
+            label: useAny ? 'Thử chọn file (.json/.txt)' : 'Thử chọn tất cả tệp',
+            onClick({ close }) {
+              close();
+              triggerRestoreBackup(!useAny);
+            }
+          },
           {
             label: 'Dán mã JSON trực tiếp',
             variant: 'primary',
