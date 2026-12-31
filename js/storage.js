@@ -403,16 +403,18 @@ export async function readBackupFileText(file) {
   if (!file) throw new Error('Không có file được chọn');
   const diag = [];
   let text = await tryReadTextOnce(file, diag);
-  if (!text) {
-    // Wait briefly and retry once for lazy cloud/SAF providers (Drive/Zalo/iCloud)
-    await new Promise(r => setTimeout(r, 180));
+  for (const wait of [300, 800, 1500]) {
+    if (text) break;
+    // Retry for lazy SAF providers (Mi File Manager/Drive/Zalo) that first hand
+    // Chrome a 0-byte File, then materialise the real content moments later.
+    await new Promise(r => setTimeout(r, wait));
     text = await tryReadTextOnce(file, diag);
   }
 
   if (!text || !text.replace(/\uFEFF|\u0000/g, '').trim()) {
     throw new Error(
       `Trình duyệt không đọc được dữ liệu từ file (${diag.join(', ')}).\n` +
-      'Trường hợp hay gặp trên Android/Xiaomi: trình duyệt bị chặn quyền đọc file .json trực tiếp từ Zalo/Mi File Manager.\n' +
+      'Trường hợp hay gặp trên Android/Xiaomi: bộ chọn file của Mi File Manager đưa cho trình duyệt file 0 byte dù file thật có dung lượng (siêu dữ liệu kích thước trong MediaStore chưa cập nhật). Hãy xuất lại bằng nút "Lưu thẳng vào Tải xuống (Downloads)" trên app Android (bản mới nhất), hoặc chọn file qua ứng dụng "Tệp" (Files) của hệ thống.\n' +
       'Cách khắc phục nhanh nhất: mở ứng dụng "Tệp" (Files) của hệ thống để chọn file, hoặc dùng nút "Sao chép mã sao lưu" trên app Android rồi dán vào mục "Dán mã sao lưu (JSON)".'
     );
   }

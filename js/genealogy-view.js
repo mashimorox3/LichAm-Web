@@ -83,14 +83,13 @@ export function createGenealogyController(ctx) {
         <div class="gen-tabs-4">
           <button type="button" class="gen-tab-btn ${activeTab === 0 ? 'active' : ''}" data-gtab="0">Danh sách</button>
           <button type="button" class="gen-tab-btn ${activeTab === 1 ? 'active' : ''}" data-gtab="1">Sơ đồ cây</button>
-          <button type="button" class="gen-tab-btn ${activeTab === 2 ? 'active' : ''}" data-gtab="2">Xưng hô</button>
-          <button type="button" class="gen-tab-btn ${activeTab === 3 ? 'active' : ''}" data-gtab="3">Tổng quan</button>
+          <button type="button" class="gen-tab-btn ${activeTab === 2 ? 'active' : ''}" data-gtab="2">Tổng quan</button>
         </div>
 
         <div id="gen-tab-body" style="flex:1;display:flex;flex-direction:column"></div>
       `}
 
-      ${activeTab !== 2 ? '<button type="button" class="fab" id="btn-gen-fab" aria-label="Thêm thành viên">+</button>' : ''}
+      ${'<button type="button" class="fab" id="btn-gen-fab" aria-label="Thêm thành viên">+</button>' : ''}
     `;
 
     container.querySelector('#btn-gen-back')?.addEventListener('click', () => ctx.openCalendar());
@@ -128,7 +127,6 @@ export function createGenealogyController(ctx) {
     if (body) {
       if (activeTab === 0) renderListTab(body, sides);
       else if (activeTab === 1) renderTreeTab(body);
-      else if (activeTab === 2) renderKinshipTab(body);
       else renderOverviewTab(body, sides);
     }
   }
