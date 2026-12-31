@@ -67,6 +67,32 @@ function siblingTitle(a, b, cousin) {
   return (bMale ? 'Anh/Em trai' : 'Chị/Em gái') + suf;
 }
 
+// Danh xưng theo số đời, tự khớp khi thêm nhiều đời.
+// Lên: Bố/Mẹ -> Ông/Bà -> Cụ -> Kỵ -> Cụ kỵ -> (hết danh xưng) Tiên tổ đời -N
+// Xuống: Con -> Cháu -> Chắt -> Chút -> Chít -> (hết) Hậu duệ đời +N
+function ancestorWord(up, male) {
+  if (up === 1) return male ? 'Bố' : 'Mẹ';
+  if (up === 2) return male ? 'Ông' : 'Bà';
+  if (up === 3) return male ? 'Cụ ông' : 'Cụ bà';
+  if (up === 4) return male ? 'Kỵ ông' : 'Kỵ bà';
+  if (up === 5) return male ? 'Cụ kỵ ông' : 'Cụ kỵ bà';
+  return null;
+}
+function descendantWord(down) {
+  return ['Con', 'Cháu', 'Chắt', 'Chút', 'Chít'][down - 1] || null;
+}
+// Anh/chị/em của tổ tiên đời `up` (up>=2): Bác/Chú/Cô/Cậu/Dì -> Ông bác... -> Cụ bác... -> Kỵ bác...
+function elderSiblingWord(up, paternal, male, older) {
+  let base;
+  if (paternal) base = male ? (older ? 'Bác' : 'Chú') : 'Cô';
+  else base = male ? 'Cậu' : 'Dì';
+  if (up === 2) return base;
+  const prefix = up === 3 ? (male ? 'Ông ' : 'Bà ')
+    : up === 4 ? 'Cụ ' : up === 5 ? 'Kỵ ' : up === 6 ? 'Cụ kỵ ' : null;
+  if (!prefix) return null;
+  return prefix + base.charAt(0).toLowerCase() + base.slice(1);
+}
+
 function inferTitle(nodes, edges) {
   const a = nodes[0];
   const b = nodes[nodes.length - 1];
@@ -122,9 +148,8 @@ function inferTitle(nodes, edges) {
       }
       return bMale ? 'Bố' : 'Mẹ';
     }
-    if (upCount === 2) return `${bMale ? 'Ông ' : 'Bà '}${side}`;
-    if (upCount === 3) return `${bMale ? 'Cụ ông ' : 'Cụ bà '}${side}`;
-    if (upCount === 4) return `${bMale ? 'Kỵ ông ' : 'Kỵ bà '}${side}`;
+    const aw = ancestorWord(upCount, bMale);
+    if (aw) return `${aw} ${side}`;
     return `Tiên tổ bên ${side} (đời -${upCount})`;
   }
 
@@ -132,8 +157,8 @@ function inferTitle(nodes, edges) {
   if (edges.every(e => e.stepType === 'CHILD')) {
     const paternal = nodes[1].gender === 'Nam';
     if (n === 2) return `Cháu ${paternal ? 'nội' : 'ngoại'}`;
-    if (n === 3) return 'Chắt';
-    if (n === 4) return 'Chút';
+    const dw = descendantWord(n);
+    if (dw) return dw;
     return `Hậu duệ (đời +${n})`;
   }
 
@@ -207,9 +232,9 @@ function inferTitle(nodes, edges) {
     if (okAnc && spUp >= 2) {
       const spWord = nodes[1].gender === 'Nữ' ? 'vợ' : 'chồng';
       const pSide = firstSpPaternal ? 'nội' : 'ngoại';
-      if (spUp === 2) return `${bMale ? 'Ông ' : 'Bà '}${pSide} ${spWord}`;
-      if (spUp === 3) return `${bMale ? 'Cụ ông ' : 'Cụ bà '}${pSide} ${spWord}`;
-      return `Tổ tiên bên ${spWord}`;
+      const aw = ancestorWord(spUp, bMale);
+      if (aw) return `${aw} ${pSide} ${spWord}`;
+      return `Tiên tổ bên ${spWord} (đời -${spUp})`;
     }
   }
 
@@ -218,25 +243,29 @@ function inferTitle(nodes, edges) {
     return bMale ? 'Ông thông gia' : 'Bà thông gia';
   }
 
-  // Child-in-law
-  if (n === 2 && edges[0].stepType === 'CHILD' && edges[1].stepType === 'SPOUSE') {
-    return bMale ? 'Con rể' : 'Con dâu';
+  // Descendant-in-law: CHILD^k -> SPOUSE (Con/Cháu/Chắt/Chút/Chít dâu/rể)
+  if (n >= 2 && edges[n - 1].stepType === 'SPOUSE'
+      && edges.slice(0, n - 1).every(e => e.stepType === 'CHILD')) {
+    const dw = descendantWord(n - 1);
+    if (dw) return `${dw} ${bMale ? 'rể' : 'dâu'}`;
+    return `Hậu duệ ${bMale ? 'rể' : 'dâu'} (đời +${n - 1})`;
   }
 
-  // Grandchild-in-law
-  if (n === 3 && edges[0].stepType === 'CHILD' && edges[1].stepType === 'CHILD' && edges[2].stepType === 'SPOUSE') {
-    return bMale ? 'Cháu rể' : 'Cháu dâu';
+  // Nephew/Niece-in-law, any depth: UP -> CHILD^(k) -> SPOUSE
+  if (n >= 4 && isParent(edges[0]) && edges[n - 1].stepType === 'SPOUSE'
+      && edges.slice(1, n - 1).every(e => e.stepType === 'CHILD')) {
+    const dw = descendantWord(n - 2);
+    if (dw) return `${dw} ${bMale ? 'rể' : 'dâu'}`;
+    return `Hậu duệ ${bMale ? 'rể' : 'dâu'} (đời +${n - 2})`;
   }
 
-  // Nephew/Niece-in-law
-  if (n === 4 && isParent(edges[0]) && edges[1].stepType === 'CHILD' && edges[2].stepType === 'CHILD' && edges[3].stepType === 'SPOUSE') {
-    return bMale ? 'Cháu rể' : 'Cháu dâu';
-  }
-
-  // Spouse's nephew/niece
-  if (n === 4 && edges[0].stepType === 'SPOUSE' && isParent(edges[1]) && edges[2].stepType === 'CHILD' && edges[3].stepType === 'CHILD') {
+  // Spouse's nephew/niece, any depth: SPOUSE -> UP -> CHILD^(k)
+  if (n >= 4 && edges[0].stepType === 'SPOUSE' && isParent(edges[1])
+      && edges.slice(2).every(e => e.stepType === 'CHILD')) {
     const spWord = nodes[1].gender === 'Nữ' ? 'vợ' : 'chồng';
-    return `Cháu (bên ${spWord})`;
+    const dw = descendantWord(n - 2);
+    if (dw) return `${dw} bên ${spWord}`;
+    return `Hậu duệ bên ${spWord} (đời +${n - 2})`;
   }
 
   // Cousin's spouse
@@ -257,6 +286,38 @@ function inferTitle(nodes, edges) {
       return `Cô ${spWord}`;
     }
     return `${bMale ? 'Cậu ' : 'Dì '}${spWord}`;
+  }
+
+  // Spouse's elder relatives, any depth: SPOUSE -> UP^k -> CHILD (k>=2)
+  if (n >= 4 && edges[0].stepType === 'SPOUSE' && edges[n - 1].stepType === 'CHILD'
+      && edges.slice(1, n - 1).every(e => isParent(e))) {
+    const spWord = nodes[1].gender === 'Nữ' ? 'vợ' : 'chồng';
+    const paternal = edges[1].stepType === 'FATHER';
+    const cmp = compareSeniority(b, nodes[n - 2]);
+    const w = elderSiblingWord(n - 1, paternal, bMale, cmp > 0);
+    if (w) return `${w} ${spWord}`;
+    return `Bậc trưởng bối bên ${spWord} (đời +${n - 2})`;
+  }
+
+  // Own elder relatives, any depth: UP^k -> CHILD (k>=3; k=2 handled below)
+  if (n >= 4 && edges[n - 1].stepType === 'CHILD'
+      && edges.slice(0, n - 1).every(e => isParent(e))) {
+    const paternal = edges[0].stepType === 'FATHER';
+    const cmp = compareSeniority(b, nodes[n - 2]);
+    const w = elderSiblingWord(n - 1, paternal, bMale, cmp > 0);
+    if (w) return w;
+    return `Bậc trưởng bối (đời +${n - 2})`;
+  }
+
+  // Elder relative's spouse, any depth: UP^k -> CHILD -> SPOUSE (k>=3)
+  if (n >= 5 && edges[n - 1].stepType === 'SPOUSE' && edges[n - 2].stepType === 'CHILD'
+      && edges.slice(0, n - 2).every(e => isParent(e))) {
+    const paternal = edges[0].stepType === 'FATHER';
+    const ua = nodes[n - 2];
+    const cmp = compareSeniority(ua, nodes[n - 3]);
+    const w = elderSiblingWord(n - 2, paternal, ua.gender === 'Nam', cmp > 0);
+    if (w) return `${bMale ? 'Chồng' : 'Vợ'} của ${w}`;
+    return `Bậc trưởng bối (đời +${n - 3})`;
   }
 
   // Uncles / Aunts
@@ -314,15 +375,19 @@ function inferTitle(nodes, edges) {
     else if (e.stepType === 'CHILD') genDiff--;
   }
   const sideTag = isParent(edges[0]) ? (edges[0].stepType === 'FATHER' ? ' nội' : ' ngoại') : '';
-  if (genDiff >= 3) return `${bMale ? 'Bậc Cụ ông' : 'Bậc Cụ bà'}${sideTag}`;
-  if (genDiff === 2) return `${bMale ? 'Ông' : 'Bà'}${sideTag} (họ)`;
+  if (genDiff >= 2) {
+    const aw = ancestorWord(genDiff, bMale);
+    if (aw) return `${aw}${sideTag} (họ)`;
+    return `Tiên tổ${sideTag} (đời -${genDiff})`;
+  }
   if (genDiff === 1) {
     if (sideTag === ' ngoại') return bMale ? 'Cậu / Dượng' : 'Dì / Mợ';
     return bMale ? 'Bác / Chú' : 'Cô / Bác gái';
   }
   if (genDiff === 0) return 'Anh / Chị / Em (họ hàng)';
-  if (genDiff === -1) return 'Con / Cháu';
-  return 'Cháu / Chắt (hậu duệ)';
+  const dw = descendantWord(-genDiff);
+  if (dw) return `${dw} (họ)`;
+  return `Hậu duệ (đời +${-genDiff})`;
 }
 
 export function compute(members, idA, idB) {
