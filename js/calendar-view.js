@@ -13,7 +13,7 @@ import * as Storage from './storage.js';
 import * as Export from './export.js';
 import { ICONS, esc, moonPhaseSvg, openModal, toast } from './ui.js';
 
-export const APP_VERSION_NAME = '1.7.0-pwa';
+export const APP_VERSION_NAME = '1.7.1-pwa';
 export const APP_VERSION_CODE = 46;
 
 function lunarMonthName(month) {

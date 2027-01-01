@@ -69,6 +69,7 @@ export function normalizeMember(o = {}) {
     adoptiveMotherId: Number(o.adoptiveMotherId) || 0,
     extraSpouseIds: [],
     divorcedSpouseIds: [],
+    unlinkedIds: Array.isArray(o.unlinkedIds) ? [...new Set(o.unlinkedIds.map(Number).filter(Boolean))] : [],
     events: []
   };
   if (Array.isArray(o.extraSpouseIds)) {
@@ -126,6 +127,7 @@ export function serializeMember(m) {
     gioHour: m.gioHour ?? 19,
     gioMinute: m.gioMinute ?? 0
   };
+  if (m.unlinkedIds?.length) o.unlinkedIds = m.unlinkedIds;
   if (m.tenHuy) o.tenHuy = m.tenHuy;
   if (m.branch) o.branch = m.branch;
   if (m.roleTitle) o.roleTitle = m.roleTitle;
@@ -489,6 +491,11 @@ export function filterBySide(members, sidesMap, sideTab) {
  * - Con có đủ cha+mẹ thì cha mẹ tự thành vợ/chồng; con thiếu một bên thì
  *   tự điền từ vợ/chồng của bên còn lại và từ anh chị em ruột.
  */
+export function blockLink(a, b) {
+  a.unlinkedIds = [...new Set([...(a.unlinkedIds || []), b.id])];
+  b.unlinkedIds = [...new Set([...(b.unlinkedIds || []), a.id])];
+}
+
 export function normalizeRelationships(members) {
   const map = byId(members);
   for (const m of members) {
@@ -502,6 +509,12 @@ export function normalizeRelationships(members) {
     else if (mo && mo.gender === 'Nam' && !f) { m.fatherId = m.motherId; m.motherId = 0; }
     if (!m.spouseId && m.extraSpouseIds.length) m.spouseId = m.extraSpouseIds.shift();
   }
+  const blocked = (a, b) => (a.unlinkedIds || []).includes(b.id) || (b.unlinkedIds || []).includes(a.id);
+  for (const m of members) {
+    // Liên kết khai rõ ràng thì bỏ chặn cũ
+    const explicit = [m.fatherId, m.motherId, m.spouseId, ...(m.extraSpouseIds || [])];
+    m.unlinkedIds = (m.unlinkedIds || []).filter(id => map.has(id) && !explicit.includes(id));
+  }
   for (let pass = 0; pass < 3; pass++) {
     for (const m of members) {
       for (const sp of allSpousesOf(members, m)) {
@@ -509,12 +522,12 @@ export function normalizeRelationships(members) {
       }
       const f = map.get(m.fatherId), mo = map.get(m.motherId);
       if (f && mo) {
-        addSpouseLink(members, f.id, mo.id, isDivorcedPair(f, mo));
+        if (!blocked(f, mo)) addSpouseLink(members, f.id, mo.id, isDivorcedPair(f, mo));
       } else if (f && !mo) {
-        const sp = allSpousesOf(members, f).find(x => x.gender === 'Nữ' && !isDivorcedPair(f, x));
+        const sp = allSpousesOf(members, f).find(x => x.gender === 'Nữ' && !isDivorcedPair(f, x) && !blocked(m, x));
         if (sp) m.motherId = sp.id;
       } else if (mo && !f) {
-        const sp = allSpousesOf(members, mo).find(x => x.gender === 'Nam' && !isDivorcedPair(mo, x));
+        const sp = allSpousesOf(members, mo).find(x => x.gender === 'Nam' && !isDivorcedPair(mo, x) && !blocked(m, x));
         if (sp) m.fatherId = sp.id;
       }
     }
@@ -526,8 +539,8 @@ export function normalizeRelationships(members) {
         const share = (m.fatherId && sib.fatherId === m.fatherId)
           || (m.motherId && sib.motherId === m.motherId);
         if (!share) continue;
-        if (!m.fatherId && sib.fatherId) m.fatherId = sib.fatherId;
-        if (!m.motherId && sib.motherId) m.motherId = sib.motherId;
+        if (!m.fatherId && sib.fatherId && !blocked(m, map.get(sib.fatherId))) m.fatherId = sib.fatherId;
+        if (!m.motherId && sib.motherId && !blocked(m, map.get(sib.motherId))) m.motherId = sib.motherId;
       }
     }
   }

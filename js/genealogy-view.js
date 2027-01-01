@@ -743,6 +743,7 @@ export function createGenealogyController(ctx) {
         const tid = Number(tidRaw);
         const target = ctx.state.members.find(x => x.id === tid);
         if (!target) return;
+        Family.blockLink(m, target);
         if (kind === 'father') m.fatherId = 0;
         else if (kind === 'mother') m.motherId = 0;
         else if (kind === 'spouse') Family.removeSpouseLink(ctx.state.members, m.id, tid);

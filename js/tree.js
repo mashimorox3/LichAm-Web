@@ -11,11 +11,11 @@ import * as Family from './family.js';
 import * as Kinship from './kinship.js';
 import * as Storage from './storage.js';
 
-const CARD_W = 186;
-const CARD_H = 88;
-const SPOUSE_GAP = 28;
-const H_GAP = 26;
-const V_GAP = 56;
+const CARD_W = 172;
+const CARD_H = 90;
+const SPOUSE_GAP = 16;
+const H_GAP = 14;
+const V_GAP = 38;
 const RAIL_W = 82;
 const TOP_PAD = 24;
 
@@ -320,18 +320,18 @@ export function buildTreeSvg({ members, clan, sideTab, dark, focusId = 0 }) {
       `<linearGradient id="${gradBgId}" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0%" stop-color="${pal.bg1}"/><stop offset="100%" stop-color="${pal.bg2}"/></linearGradient>`
     );
 
-    const cx = x + 26;
+    const cx = x + 30;
     const cy = y + 40;
     let avSvg = '';
     if (avUrl) {
-      defs.push(`<clipPath id="${clipId}"><circle cx="${cx}" cy="${cy}" r="18"/></clipPath>`);
+      defs.push(`<clipPath id="${clipId}"><circle cx="${cx}" cy="${cy}" r="23"/></clipPath>`);
       avSvg =
-        `<image href="${avUrl}" x="${cx - 18}" y="${cy - 18}" width="36" height="36" preserveAspectRatio="xMidYMid slice" clip-path="url(#${clipId})"/>` +
-        `<circle cx="${cx}" cy="${cy}" r="18" fill="none" stroke="${pal.band1}" stroke-width="1.6"/>`;
+        `<image href="${avUrl}" x="${cx - 23}" y="${cy - 23}" width="46" height="46" preserveAspectRatio="xMidYMid slice" clip-path="url(#${clipId})"/>` +
+        `<circle cx="${cx}" cy="${cy}" r="23" fill="none" stroke="${pal.band1}" stroke-width="1.6"/>`;
     } else {
       avSvg =
-        `<circle cx="${cx}" cy="${cy}" r="18" fill="${pal.band1}"/>` +
-        `<text x="${cx}" y="${cy + 5}" text-anchor="middle" fill="#FFFFFF" font-size="14" font-weight="800" font-family="system-ui,-apple-system,sans-serif">${esc(initials(m.name))}</text>`;
+        `<circle cx="${cx}" cy="${cy}" r="23" fill="${pal.band1}"/>` +
+        `<text x="${cx}" y="${cy + 5}" text-anchor="middle" fill="#FFFFFF" font-size="17" font-weight="800" font-family="system-ui,-apple-system,sans-serif">${esc(initials(m.name))}</text>`;
     }
 
     const years = truncate(Family.memberYearsText(m), 21);
@@ -345,9 +345,9 @@ export function buildTreeSvg({ members, clan, sideTab, dark, focusId = 0 }) {
       `<path d="M${x + 14},${y + 0.8} H${x + CARD_W - 14} Q${x + CARD_W - 0.8},${y + 0.8} ${x + CARD_W - 0.8},${y + 8} H${x + 0.8} Q${x + 0.8},${y + 0.8} ${x + 14},${y + 0.8} Z" fill="url(#${gradBandId})"/>` +
       (!m.alive ? `<rect x="${x + 4}" y="${y + 11}" width="${CARD_W - 8}" height="${CARD_H - 15}" rx="9" fill="none" stroke="${goldAccent}" stroke-opacity="0.35" stroke-width="1"/>` : '') +
       avSvg +
-      `<text x="${x + 52}" y="${y + 30}" fill="${textMain}" font-size="12.8" font-weight="800" font-family="system-ui,-apple-system,sans-serif">${esc(truncate(m.name, 17))}</text>` +
-      `<text x="${x + 52}" y="${y + 47}" fill="${m.gioDay && m.gioMonth ? (dark ? '#F87171' : '#B91C1C') : textSub}" font-size="10.4" font-family="system-ui,-apple-system,sans-serif">${esc(subLine)}</text>` +
-      `<rect x="${x + 51}" y="${y + 56}" width="${pillW}" height="19" rx="9.5" fill="${pal.pillBg}" stroke="${pal.band1}" stroke-opacity="0.45" stroke-width="0.9"/>` +
+      `<text x="${x + 60}" y="${y + 30}" fill="${textMain}" font-size="12.8" font-weight="800" font-family="system-ui,-apple-system,sans-serif">${esc(truncate(m.name, 17))}</text>` +
+      `<text x="${x + 60}" y="${y + 47}" fill="${m.gioDay && m.gioMonth ? (dark ? '#F87171' : '#B91C1C') : textSub}" font-size="10.4" font-family="system-ui,-apple-system,sans-serif">${esc(subLine)}</text>` +
+      `<rect x="${x + 59}" y="${y + 56}" width="${pillW}" height="19" rx="9.5" fill="${pal.pillBg}" stroke="${pal.band1}" stroke-opacity="0.45" stroke-width="0.9"/>` +
       `<text x="${x + 59}" y="${y + 69}" fill="${pal.pillTxt}" font-size="9.8" font-weight="700" font-family="system-ui,-apple-system,sans-serif">${esc(badgeText)}</text>` +
       `</g>`
     );
