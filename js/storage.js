@@ -230,7 +230,8 @@ export async function loadAppState() {
   ]);
   await loadAllAvatars();
 
-  const members = Array.isArray(membersRaw) ? membersRaw.map(Family.normalizeMember) : [];
+  const members = Family.normalizeRelationships(
+    Array.isArray(membersRaw) ? membersRaw.map(Family.normalizeMember) : []);
   const notes = Array.isArray(notesRaw) ? notesRaw.map(Family.normalizeNote) : [];
   const clan = clanRaw ? { ...Family.defaultClanInfo(), ...clanRaw } : Family.defaultClanInfo();
 
@@ -251,6 +252,7 @@ export async function loadAppState() {
 }
 
 export async function saveMembers(members) {
+  Family.normalizeRelationships(members);
   await kvSet('family_members', members.map(Family.serializeMember));
 }
 

@@ -893,8 +893,15 @@ export function createGenealogyController(ctx) {
           Family.setDivorced(ctx.state.members, m.id, Number(chk.getAttribute('data-spouse-div-toggle')), chk.checked);
         });
         const addSpSelect = body.querySelector('#f-add-spouse');
-        if (addSpSelect && Number(addSpSelect.value)) {
-          Family.addSpouseLink(ctx.state.members, m.id, Number(addSpSelect.value), Boolean(body.querySelector('#f-add-spouse-div')?.checked));
+        if (addSpSelect) {
+          const chosenSpouse = Number(addSpSelect.value) || 0;
+          const prevPrimary = existingSpouses[0]?.id || 0;
+          if (prevPrimary && chosenSpouse !== prevPrimary) {
+            Family.removeSpouseLink(ctx.state.members, m.id, prevPrimary);
+          }
+          if (chosenSpouse) {
+            Family.addSpouseLink(ctx.state.members, m.id, chosenSpouse, Boolean(body.querySelector('#f-add-spouse-div')?.checked));
+          }
         }
 
         await Storage.saveMembers(ctx.state.members);
@@ -936,8 +943,8 @@ export function createGenealogyController(ctx) {
         ` : ''}
         ${others.length ? `
           <div class="form-group">
-            <label class="form-label">Thêm liên kết Vợ/Chồng với người có sẵn</label>
-            <select class="select" id="f-add-spouse"><option value="0">— Không thêm —</option>${others.filter(o => !existingSpouses.some(s => s.id === o.id)).map(o => `<option value="${o.id}">${esc(o.name)}</option>`).join('')}</select>
+            <label class="form-label">Vợ/Chồng (người có sẵn)</label>
+            <select class="select" id="f-add-spouse"><option value="0">— Chưa chọn —</option>${others.map(o => `<option value="${o.id}" ${existingSpouses[0] && o.id === existingSpouses[0].id ? 'selected' : ''}>${esc(o.name)}</option>`).join('')}</select>
             <label class="switch-row" style="margin-top:6px"><span style="font-size:12.5px">Đánh dấu quan hệ mới này là Đã ly dị</span><input type="checkbox" id="f-add-spouse-div" /></label>
           </div>
         ` : ''}

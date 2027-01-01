@@ -468,48 +468,109 @@ export function filterBySide(members, sidesMap, sideTab) {
   return members.filter(m => keep.has(m.id));
 }
 
+
+/**
+ * Chuẩn hoá toàn bộ quan hệ từ trên xuống dưới sau mỗi lần thêm/sửa:
+ * - Bỏ liên kết treo/tự trỏ, sửa cha/mẹ đặt nhầm ô giới tính.
+ * - Vợ/chồng luôn đối xứng hai chiều, vợ/chồng chính không bị trống khi còn vợ/chồng phụ.
+ * - Con có đủ cha+mẹ thì cha mẹ tự thành vợ/chồng; con thiếu một bên thì
+ *   tự điền từ vợ/chồng của bên còn lại và từ anh chị em ruột.
+ */
+export function normalizeRelationships(members) {
+  const map = byId(members);
+  for (const m of members) {
+    if (!map.has(m.fatherId) || m.fatherId === m.id) m.fatherId = 0;
+    if (!map.has(m.motherId) || m.motherId === m.id) m.motherId = 0;
+    if (!map.has(m.spouseId) || m.spouseId === m.id) m.spouseId = 0;
+    m.extraSpouseIds = (m.extraSpouseIds || []).filter(id => map.has(id) && id !== m.id && id !== m.spouseId);
+    m.divorcedSpouseIds = (m.divorcedSpouseIds || []).filter(id => map.has(id) && id !== m.id);
+    const f = map.get(m.fatherId), mo = map.get(m.motherId);
+    if (f && f.gender === 'Nữ' && !mo) { m.motherId = m.fatherId; m.fatherId = 0; }
+    else if (mo && mo.gender === 'Nam' && !f) { m.fatherId = m.motherId; m.motherId = 0; }
+    if (!m.spouseId && m.extraSpouseIds.length) m.spouseId = m.extraSpouseIds.shift();
+  }
+  for (let pass = 0; pass < 3; pass++) {
+    for (const m of members) {
+      for (const sp of allSpousesOf(members, m)) {
+        addSpouseLink(members, m.id, sp.id, isDivorcedPair(m, sp));
+      }
+      const f = map.get(m.fatherId), mo = map.get(m.motherId);
+      if (f && mo) {
+        addSpouseLink(members, f.id, mo.id, isDivorcedPair(f, mo));
+      } else if (f && !mo) {
+        const sp = allSpousesOf(members, f).find(x => x.gender === 'Nữ' && !isDivorcedPair(f, x));
+        if (sp) m.motherId = sp.id;
+      } else if (mo && !f) {
+        const sp = allSpousesOf(members, mo).find(x => x.gender === 'Nam' && !isDivorcedPair(mo, x));
+        if (sp) m.fatherId = sp.id;
+      }
+    }
+    // Anh chị em ruột chia sẻ cha/mẹ còn thiếu
+    for (const m of members) {
+      if (m.fatherId && m.motherId) continue;
+      for (const sib of members) {
+        if (sib.id === m.id) continue;
+        const share = (m.fatherId && sib.fatherId === m.fatherId)
+          || (m.motherId && sib.motherId === m.motherId);
+        if (!share) continue;
+        if (!m.fatherId && sib.fatherId) m.fatherId = sib.fatherId;
+        if (!m.motherId && sib.motherId) m.motherId = sib.motherId;
+      }
+    }
+  }
+  for (const m of members) {
+    if (!m.spouseId && m.extraSpouseIds.length) m.spouseId = m.extraSpouseIds.shift();
+    m.extraSpouseIds = [...new Set(m.extraSpouseIds)].filter(id => id !== m.spouseId);
+  }
+  return members;
+}
+
 /**
  * Graph-based BFS generation calculation: child = parent + 1, spouse = same gen.
  */
 export function generations(members) {
   const map = byId(members);
-  const adj = new Map();
-  for (const m of members) adj.set(m.id, []);
+  // Giải ràng buộc lặp: con = cha/mẹ + 1, vợ = chồng. Chèn người vào giữa
+  // cây hay nối nhánh mới thì toàn bộ đời trên/dưới tự giãn khớp lại,
+  // không phụ thuộc thứ tự duyệt như BFS gặp trước thắng.
+  const level = new Map(members.map(m => [m.id, 0]));
+  for (let iter = 0; iter < members.length * 2 + 2; iter++) {
+    let changed = false;
+    for (const m of members) {
+      for (const pid of [m.fatherId, m.motherId]) {
+        if (pid && map.has(pid) && level.get(m.id) < level.get(pid) + 1) {
+          level.set(m.id, level.get(pid) + 1);
+          changed = true;
+        }
+      }
+      for (const sp of allSpousesOf(members, m)) {
+        const mx = Math.max(level.get(m.id), level.get(sp.id));
+        if (level.get(m.id) !== mx) { level.set(m.id, mx); changed = true; }
+        if (level.get(sp.id) !== mx) { level.set(sp.id, mx); changed = true; }
+      }
+    }
+    if (!changed) break;
+  }
+  // Chuẩn hoá mỗi cụm liên thông về đời 1 ở trên cùng
+  const adj = new Map(members.map(m => [m.id, []]));
   for (const m of members) {
-    if (m.fatherId && map.has(m.fatherId)) {
-      adj.get(m.id).push([m.fatherId, -1]);
-      adj.get(m.fatherId).push([m.id, 1]);
+    for (const pid of [m.fatherId, m.motherId]) {
+      if (pid && map.has(pid)) { adj.get(m.id).push(pid); adj.get(pid).push(m.id); }
     }
-    if (m.motherId && map.has(m.motherId)) {
-      adj.get(m.id).push([m.motherId, -1]);
-      adj.get(m.motherId).push([m.id, 1]);
-    }
-    for (const sp of allSpousesOf(members, m)) {
-      adj.get(m.id).push([sp.id, 0]);
-      adj.get(sp.id).push([m.id, 0]);
-    }
+    for (const sp of allSpousesOf(members, m)) adj.get(m.id).push(sp.id);
   }
   const gen = new Map();
   for (const start of members) {
     if (gen.has(start.id)) continue;
-    const comp = new Map([[start.id, 0]]);
-    const q = [start.id];
-    let minLevel = 0;
-    let qi = 0;
-    while (qi < q.length) {
-      const u = q[qi++];
-      const lv = comp.get(u);
-      if (lv < minLevel) minLevel = lv;
-      for (const [v, delta] of (adj.get(u) || [])) {
-        if (!comp.has(v)) {
-          comp.set(v, lv + delta);
-          q.push(v);
-        }
+    const comp = [start.id];
+    const seen = new Set([start.id]);
+    for (let qi = 0; qi < comp.length; qi++) {
+      for (const v of adj.get(comp[qi]) || []) {
+        if (!seen.has(v)) { seen.add(v); comp.push(v); }
       }
     }
-    for (const [id, lv] of comp.entries()) {
-      gen.set(id, lv - minLevel + 1);
-    }
+    const min = Math.min(...comp.map(id => level.get(id)));
+    for (const id of comp) gen.set(id, level.get(id) - min + 1);
   }
   return gen;
 }
