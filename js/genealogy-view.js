@@ -319,6 +319,7 @@ export function createGenealogyController(ctx) {
         </button>
       ` : ''}
 
+      <div style="font-size:12px;color:var(--muted);margin:2px 0 6px">💡 Nhấn giữ thẻ thành viên rồi kéo thả lên người khác để liên kết nhanh; sơ đồ tự khớp lại đời.</div>
       <div class="tree-shell">
         <div class="tree-viewport" id="tree-viewport">
           <div class="tree-stage" id="tree-stage">
@@ -349,7 +350,7 @@ export function createGenealogyController(ctx) {
     if (treeData.count) {
       const vp = host.querySelector('#tree-viewport');
       const stage = host.querySelector('#tree-stage');
-      activeTreeController = Tree.attachPanZoom(vp, stage, treeData.width, treeData.height, treeData.roots, (id) => openMemberProfile(id));
+      activeTreeController = Tree.attachPanZoom(vp, stage, treeData.width, treeData.height, treeData.roots, (id) => openMemberProfile(id), (dragId, targetId) => openDropLinkMenu(dragId, targetId));
       host.querySelector('#btn-t-fit')?.addEventListener('click', () => activeTreeController?.fit());
       host.querySelector('#btn-t-in')?.addEventListener('click', () => activeTreeController?.zoomIn());
       host.querySelector('#btn-t-out')?.addEventListener('click', () => activeTreeController?.zoomOut());
@@ -360,6 +361,49 @@ export function createGenealogyController(ctx) {
         }
       });
     }
+  }
+
+
+  // Kéo thả trên sơ đồ: thả hồ sơ A lên B -> chọn kiểu liên kết, tự cập nhật toàn cây
+  function openDropLinkMenu(dragId, targetId) {
+    const a = ctx.state.members.find(m => m.id === dragId);
+    const b = ctx.state.members.find(m => m.id === targetId);
+    if (!a || !b) return;
+    const apply = async (kind) => {
+      const members = ctx.state.members;
+      if (kind === 'child') {
+        if (Family.wouldCreateCycle(members, a.id, b.id)) { toast('Liên kết tạo vòng lặp huyết thống!'); return; }
+        if (b.gender === 'Nam') a.fatherId = b.id; else a.motherId = b.id;
+      } else if (kind === 'parent') {
+        if (Family.wouldCreateCycle(members, b.id, a.id)) { toast('Liên kết tạo vòng lặp huyết thống!'); return; }
+        if (a.gender === 'Nam') b.fatherId = a.id; else b.motherId = a.id;
+      } else if (kind === 'spouse') {
+        Family.addSpouseLink(members, a.id, b.id, false);
+      } else if (kind === 'sibling') {
+        if (!b.fatherId && !b.motherId) { toast(`${b.name} chưa có cha/mẹ để nối anh chị em`); return; }
+        a.fatherId = b.fatherId; a.motherId = b.motherId;
+      } else if (kind === 'unlink-parents') {
+        a.fatherId = 0; a.motherId = 0;
+      }
+      await Storage.saveMembers(members);
+      toast(`Đã liên kết ${a.name} ↔ ${b.name}, sơ đồ tự khớp lại đời`);
+      ctx.render();
+    };
+    const btn = (kind, label) => ({ label, onClick({ close }) { close(); apply(kind); } });
+    openModal({
+      icon: 'users',
+      title: `Liên kết ${a.name} với ${b.name}`,
+      subtitle: 'Chọn quan hệ, toàn bộ sơ đồ và hồ sơ tự cập nhật theo',
+      bodyHtml: '<div style="font-size:13px;color:var(--text-secondary)">Thả hồ sơ lên người khác để nối quan hệ nhanh. Đời trên/dưới tự giãn khớp sau khi liên kết.</div>',
+      footerButtons: [
+        btn('child', `${a.name} là con của ${b.name}`),
+        btn('parent', `${a.name} là cha/mẹ của ${b.name}`),
+        btn('spouse', 'Vợ / Chồng'),
+        btn('sibling', 'Anh chị em ruột'),
+        btn('unlink-parents', `Gỡ cha/mẹ của ${a.name}`),
+        { label: 'Hủy' }
+      ]
+    });
   }
 
   // ==================== TAB 3: INLINE KINSHIP CALCULATOR (1:1 Android) ====================
@@ -601,8 +645,8 @@ export function createGenealogyController(ctx) {
     if (m.bio) details.push(`Ghi chú: ${m.bio}`);
 
     const relRows = [];
-    if (m.fatherId && map.has(m.fatherId)) relRows.push({ role: 'Cha', target: map.get(m.fatherId) });
-    if (m.motherId && map.has(m.motherId)) relRows.push({ role: 'Mẹ', target: map.get(m.motherId) });
+    if (m.fatherId && map.has(m.fatherId)) relRows.push({ role: 'Cha', target: map.get(m.fatherId), del: 'father' });
+    if (m.motherId && map.has(m.motherId)) relRows.push({ role: 'Mẹ', target: map.get(m.motherId), del: 'mother' });
 
     const spouses = Family.allSpousesOf(members, m);
     for (const sp of spouses) {
@@ -610,6 +654,7 @@ export function createGenealogyController(ctx) {
       relRows.push({
         role: (sp.gender === 'Nữ' ? 'Vợ' : 'Chồng') + (div ? ' cũ' : ''),
         target: sp,
+        del: 'spouse',
         staticPill: div ? 'Đã ly dị' : ''
       });
     }
@@ -627,7 +672,7 @@ export function createGenealogyController(ctx) {
         const otherParent = otherId ? map.get(otherId) : null;
         if (otherParent) sub = (otherParent.gender === 'Nữ' ? 'Mẹ: ' : 'Cha: ') + otherParent.name;
       }
-      relRows.push({ role: `Con thứ ${idx + 1}`, target: ch, sub });
+      relRows.push({ role: `Con thứ ${idx + 1}`, target: ch, sub, del: 'child' });
     });
 
     const modal = openModal({
@@ -658,6 +703,7 @@ export function createGenealogyController(ctx) {
                 ${r.sub ? `<div class="rel-sub">${esc(r.sub)}</div>` : ''}
               </div>
               ${r.staticPill ? `<span class="badge-pill red">${esc(r.staticPill)}</span>` : ''}
+              ${r.del ? `<button type="button" class="btn-pill danger" data-del-rel="${r.del}:${r.target.id}" title="Xóa quan hệ này" style="padding:4px 9px">✕</button>` : ''}
               <span style="color:var(--muted);font-weight:700">›</span>
             </div>
           `).join('') : '<div style="font-size:12.5px;color:var(--muted)">Chưa liên kết quan hệ gia đình.</div>'}
@@ -688,6 +734,26 @@ export function createGenealogyController(ctx) {
 
     modal.body.querySelector('#prof-avatar-tap')?.addEventListener('click', () => {
       pickAvatarForMember(m, () => { modal.close(); ctx.render(); openMemberProfile(m.id); });
+    });
+
+    modal.body.querySelectorAll('[data-del-rel]').forEach(btnEl => {
+      btnEl.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        const [kind, tidRaw] = btnEl.getAttribute('data-del-rel').split(':');
+        const tid = Number(tidRaw);
+        const target = ctx.state.members.find(x => x.id === tid);
+        if (!target) return;
+        if (kind === 'father') m.fatherId = 0;
+        else if (kind === 'mother') m.motherId = 0;
+        else if (kind === 'spouse') Family.removeSpouseLink(ctx.state.members, m.id, tid);
+        else if (kind === 'child') {
+          if (target.fatherId === m.id) target.fatherId = 0;
+          if (target.motherId === m.id) target.motherId = 0;
+        }
+        await Storage.saveMembers(ctx.state.members);
+        toast(`Đã xóa quan hệ với ${target.name}`);
+        modal.close(); ctx.render(); openMemberProfile(m.id);
+      });
     });
 
     modal.body.querySelectorAll('[data-jump-member]').forEach(row => {
@@ -1280,16 +1346,16 @@ export function createGenealogyController(ctx) {
       let target = mid ? ctx.state.members.find(m => m.id === mid) : null;
       if (target) {
         if (!target.birth && it.birth) target.birth = it.birth;
-        if (!target.hometown && it.hometown) target.hometown = it.hometown;
-        if (!target.address && it.address) target.address = it.address;
-        if (!target.grave && it.grave) target.grave = it.grave;
+        if (!target.hometown && it.hometown) target.hometown = Family.titleCase(it.hometown);
+        if (!target.address && it.address) target.address = Family.titleCase(it.address);
+        if (!target.grave && it.grave) target.grave = Family.titleCase(it.grave);
         if (!target.phapDanh && it.phapDanh) target.phapDanh = it.phapDanh;
         if (!target.gioDay && it.gioDay) target.gioDay = it.gioDay;
         if (!target.gioMonth && it.gioMonth) target.gioMonth = it.gioMonth;
         if (!it.alive) target.alive = false;
         merged++;
       } else {
-        target = Family.normalizeMember({ id: Date.now() + i, ...it });
+        target = Family.titleCaseMemberFields(Family.normalizeMember({ id: Date.now() + i, ...it }));
         ctx.state.members.push(target);
         added++;
       }

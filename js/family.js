@@ -20,6 +20,19 @@ export function defaultClanInfo() {
   };
 }
 
+// Mẫu chung cho dữ liệu điền tự động (AI/import): Viết Hoa Chữ Cái Đầu.
+// Người dùng sửa tay thì giữ nguyên ý người dùng, không ép mẫu này.
+export function titleCase(str) {
+  return String(str || '').trim().replace(/\s+/g, ' ')
+    .toLowerCase().replace(/(^|\s|[-/])(\p{L})/gu, (m, p1, p2) => p1 + p2.toUpperCase());
+}
+export function titleCaseMemberFields(m) {
+  for (const f of ['name', 'hometown', 'address', 'grave', 'job', 'branch', 'roleTitle', 'tenHuy']) {
+    if (m[f]) m[f] = titleCase(m[f]);
+  }
+  return m;
+}
+
 export function normalizeMember(o = {}) {
   const m = {
     id: Number(o.id) || Date.now(),

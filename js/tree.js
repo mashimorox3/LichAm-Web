@@ -435,7 +435,7 @@ export function buildTreeSvg({ members, clan, sideTab, dark, focusId = 0 }) {
 }
 
 /** Attach smooth pan & pinch-zoom controls to a viewport container holding an SVG. */
-export function attachPanZoom(viewportEl, stageEl, contentW, contentH, roots, onTapMember) {
+export function attachPanZoom(viewportEl, stageEl, contentW, contentH, roots, onTapMember, onDropMember) {
   let scale = 1;
   let tx = 0;
   let ty = 0;
@@ -498,7 +498,7 @@ export function attachPanZoom(viewportEl, stageEl, contentW, contentH, roots, on
     }
   };
   const onTouchMove = (e) => {
-    if (e.touches.length === 1 && dragging) {
+    if (e.touches.length === 1 && dragging && !dragNode) {
       const dx = e.touches[0].clientX - startX;
       const dy = e.touches[0].clientY - startY;
       if (Math.hypot(dx, dy) > 6) moved = true;
@@ -520,7 +520,7 @@ export function attachPanZoom(viewportEl, stageEl, contentW, contentH, roots, on
     startTx = tx; startTy = ty;
   };
   const onMouseMove = (e) => {
-    if (!dragging) return;
+    if (!dragging || dragNode) return;
     const dx = e.clientX - startX; const dy = e.clientY - startY;
     if (Math.hypot(dx, dy) > 5) moved = true;
     tx = startTx + dx; ty = startTy + dy; apply();
@@ -528,13 +528,64 @@ export function attachPanZoom(viewportEl, stageEl, contentW, contentH, roots, on
   const onMouseUp = () => { dragging = false; };
   const onWheel = (e) => { e.preventDefault(); zoomBy(e.deltaY < 0 ? 1.12 : 0.89); };
   const onClick = (e) => {
-    if (moved) return;
+    if (moved || dragNode) return;
     const node = e.target.closest?.('.tree-node');
     if (node && onTapMember) {
       const id = Number(node.getAttribute('data-member-id'));
       if (id) onTapMember(id);
     }
   };
+
+  // Kéo thả hồ sơ: nhấn giữ thẻ ~400ms rồi kéo thả lên người khác để liên kết.
+  let dragNode = null, dragId = 0, pressTimer = null, pressX = 0, pressY = 0;
+  const clearPress = () => { if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; } };
+  const startNodeDrag = (node, cx, cy) => {
+    dragNode = node;
+    dragId = Number(node.getAttribute('data-member-id'));
+    dragging = false; moved = true;
+    node.style.opacity = '0.75';
+    node.style.filter = 'drop-shadow(0 6px 14px rgba(0,0,0,.45))';
+    moveNodeDrag(cx, cy);
+  };
+  const moveNodeDrag = (cx, cy) => {
+    if (!dragNode) return;
+    const dx = (cx - pressX) / scale, dy = (cy - pressY) / scale;
+    dragNode.setAttribute('transform', `translate(${dx} ${dy})`);
+    dragNode.style.pointerEvents = 'none';
+    const under = document.elementFromPoint(cx, cy)?.closest?.('.tree-node');
+    stageEl.querySelectorAll('.tree-node').forEach(el => {
+      el.style.outline = (under && el === under && el !== dragNode) ? '3px solid #E8A33D' : '';
+    });
+    dragNode.style.pointerEvents = '';
+  };
+  const endNodeDrag = (cx, cy) => {
+    if (!dragNode) return;
+    const node = dragNode, id = dragId;
+    dragNode = null; dragId = 0;
+    node.removeAttribute('transform');
+    node.style.opacity = ''; node.style.filter = '';
+    node.style.pointerEvents = 'none';
+    const under = document.elementFromPoint(cx, cy)?.closest?.('.tree-node');
+    node.style.pointerEvents = '';
+    stageEl.querySelectorAll('.tree-node').forEach(el => { el.style.outline = ''; });
+    const targetId = under ? Number(under.getAttribute('data-member-id')) : 0;
+    if (targetId && targetId !== id && onDropMember) onDropMember(id, targetId);
+  };
+  const onPointerDown = (e) => {
+    const node = e.target.closest?.('.tree-node');
+    if (!node || !onDropMember) return;
+    pressX = e.clientX; pressY = e.clientY;
+    clearPress();
+    pressTimer = setTimeout(() => startNodeDrag(node, pressX, pressY), 400);
+  };
+  const onPointerMove = (e) => {
+    if (dragNode) { moveNodeDrag(e.clientX, e.clientY); e.preventDefault(); return; }
+    if (pressTimer && Math.hypot(e.clientX - pressX, e.clientY - pressY) > 12) clearPress();
+  };
+  const onPointerUp = (e) => { clearPress(); endNodeDrag(e.clientX, e.clientY); };
+  viewportEl.addEventListener('pointerdown', onPointerDown);
+  window.addEventListener('pointermove', onPointerMove, { passive: false });
+  window.addEventListener('pointerup', onPointerUp);
 
   viewportEl.addEventListener('touchstart', onTouchStart, { passive: false });
   viewportEl.addEventListener('touchmove', onTouchMove, { passive: false });
@@ -561,6 +612,9 @@ export function attachPanZoom(viewportEl, stageEl, contentW, contentH, roots, on
       window.removeEventListener('mouseup', onMouseUp);
       viewportEl.removeEventListener('wheel', onWheel);
       stageEl.removeEventListener('click', onClick);
+      viewportEl.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
     }
   };
 }
