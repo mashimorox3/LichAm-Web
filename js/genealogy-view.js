@@ -304,8 +304,8 @@ export function createGenealogyController(ctx) {
     }
 
     return `
-      <div class="member-card side-${effSide}" data-member-card="${m.id}" ${m._afterHusband ? 'style="margin-left:22px;border-left-width:5px"' : ''}>
-        ${m._afterHusband ? '<span title="Vợ" style="color:var(--gold);font-size:17px;font-weight:800;flex-shrink:0">⚭</span>' : ''}
+      ${m._afterHusband ? '<div aria-hidden="true" style="display:flex;align-items:center;justify-content:center;gap:6px;margin:-4px 0 -2px;color:var(--gold)"><span style="width:2px;height:12px;background:var(--gold);border-radius:2px"></span><span style="font-size:15px;font-weight:800;line-height:1">⚭</span><span style="width:2px;height:12px;background:var(--gold);border-radius:2px"></span></div>' : ''}
+      <div class="member-card side-${effSide}" data-member-card="${m.id}">
         ${avatarHtml(m, effSide, '', avUrl)}
         <div class="member-info">
           <div class="member-name-row">
