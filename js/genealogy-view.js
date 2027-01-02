@@ -381,7 +381,13 @@ export function createGenealogyController(ctx) {
         Family.addSpouseLink(members, a.id, b.id, false);
       } else if (kind === 'sibling') {
         if (!b.fatherId && !b.motherId) { toast(`${b.name} chưa có cha/mẹ để nối anh chị em`); return; }
-        a.fatherId = b.fatherId; a.motherId = b.motherId;
+        if ((a.fatherId && b.fatherId && a.fatherId !== b.fatherId)
+            || (a.motherId && b.motherId && a.motherId !== b.motherId)) {
+          toast(`${a.name} đã có cha/mẹ khác — gỡ quan hệ cũ trước khi nối anh chị em`);
+          return;
+        }
+        if (!a.fatherId) a.fatherId = b.fatherId;
+        if (!a.motherId) a.motherId = b.motherId;
       } else if (kind === 'unlink-parents') {
         a.fatherId = 0; a.motherId = 0;
       }
@@ -672,7 +678,7 @@ export function createGenealogyController(ctx) {
         const otherParent = otherId ? map.get(otherId) : null;
         if (otherParent) sub = (otherParent.gender === 'Nữ' ? 'Mẹ: ' : 'Cha: ') + otherParent.name;
       }
-      relRows.push({ role: `Con thứ ${idx + 1}`, target: ch, sub, del: 'child' });
+      relRows.push({ role: `Con thứ ${idx + 1}`, target: ch, sub, del: 'child', dragChild: true });
     });
 
     const modal = openModal({
@@ -696,13 +702,14 @@ export function createGenealogyController(ctx) {
         <div class="almanac-block">
           <div class="almanac-block-title">${ICONS.users} Mối quan hệ gia đình (chạm để mở hồ sơ)</div>
           ${relRows.length ? relRows.map(r => `
-            <div class="rel-row" data-jump-member="${r.target.id}">
+            <div class="rel-row" data-jump-member="${r.target.id}" ${r.dragChild ? `draggable="true" data-drag-child="${r.target.id}" title="Kéo thả để sắp xếp thứ tự con"` : ''}>
               <div class="rel-role">${esc(r.role)}</div>
               <div class="rel-name">
                 <div>${esc(r.target.name)}</div>
                 ${r.sub ? `<div class="rel-sub">${esc(r.sub)}</div>` : ''}
               </div>
               ${r.staticPill ? `<span class="badge-pill red">${esc(r.staticPill)}</span>` : ''}
+              ${r.dragChild ? '<span style="color:var(--muted);cursor:grab;padding:4px 2px" title="Kéo thả sắp xếp">⠿</span>' : ''}
               ${r.del ? `<button type="button" class="btn-pill danger" data-del-rel="${r.del}:${r.target.id}" title="Xóa quan hệ này" style="padding:4px 9px">✕</button>` : ''}
               <span style="color:var(--muted);font-weight:700">›</span>
             </div>
@@ -753,6 +760,33 @@ export function createGenealogyController(ctx) {
         }
         await Storage.saveMembers(ctx.state.members);
         toast(`Đã xóa quan hệ với ${target.name}`);
+        modal.close(); ctx.render(); openMemberProfile(m.id);
+      });
+    });
+
+    // Kéo thả sắp xếp thứ tự con: ghi order 1..n vào hồ sơ từng con
+    let dragChildId = 0;
+    modal.body.querySelectorAll('[data-drag-child]').forEach(row => {
+      row.addEventListener('dragstart', (e) => {
+        dragChildId = Number(row.getAttribute('data-drag-child'));
+        e.dataTransfer.effectAllowed = 'move';
+      });
+      row.addEventListener('dragover', (e) => { e.preventDefault(); row.style.outline = '2px solid var(--accent)'; });
+      row.addEventListener('dragleave', () => { row.style.outline = ''; });
+      row.addEventListener('drop', async (e) => {
+        e.preventDefault();
+        row.style.outline = '';
+        const targetId = Number(row.getAttribute('data-drag-child'));
+        if (!dragChildId || dragChildId === targetId) return;
+        const kids = Family.childrenOf(ctx.state.members, m.id);
+        const from = kids.findIndex(k => k.id === dragChildId);
+        const to = kids.findIndex(k => k.id === targetId);
+        if (from < 0 || to < 0) return;
+        const [movedKid] = kids.splice(from, 1);
+        kids.splice(to, 0, movedKid);
+        kids.forEach((k, i) => { k.order = i + 1; });
+        await Storage.saveMembers(ctx.state.members);
+        toast('Đã sắp xếp lại thứ tự con, danh xưng tự cập nhật');
         modal.close(); ctx.render(); openMemberProfile(m.id);
       });
     });
@@ -904,6 +938,15 @@ export function createGenealogyController(ctx) {
         m.gender = body.querySelector('#f-gender').value;
         m.side = body.querySelector('#f-side').value;
         m.alive = body.querySelector('#f-alive').checked;
+        if (existing) {
+          const byId = (id) => ctx.state.members.find(x => x.id === id);
+          if (existing.fatherId && existing.fatherId !== fatherId && byId(existing.fatherId)) {
+            Family.blockLink(m, byId(existing.fatherId));
+          }
+          if (existing.motherId && existing.motherId !== motherId && byId(existing.motherId)) {
+            Family.blockLink(m, byId(existing.motherId));
+          }
+        }
         m.fatherId = fatherId;
         m.motherId = motherId;
         m.order = Math.max(0, Number(body.querySelector('#f-order').value) || 0);
@@ -964,6 +1007,8 @@ export function createGenealogyController(ctx) {
           const chosenSpouse = Number(addSpSelect.value) || 0;
           const prevPrimary = existingSpouses[0]?.id || 0;
           if (prevPrimary && chosenSpouse !== prevPrimary) {
+            const prev = ctx.state.members.find(x => x.id === prevPrimary);
+            if (prev) Family.blockLink(m, prev);
             Family.removeSpouseLink(ctx.state.members, m.id, prevPrimary);
           }
           if (chosenSpouse) {
