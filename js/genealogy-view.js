@@ -304,10 +304,6 @@ export function createGenealogyController(ctx) {
     }
 
     return `
-      ${m._afterHusband ? `<div aria-hidden="true" style="position:relative;height:24px;margin:-6px 0 -6px;z-index:2">
-          <span style="position:absolute;left:50%;top:0;bottom:0;width:3px;transform:translateX(-50%);background:var(--gold);border-radius:3px"></span>
-          <span style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:var(--bg,#141821);border:2px solid var(--gold);border-radius:999px;padding:0 7px;color:var(--gold);font-size:13px;font-weight:800;line-height:18px">⚭</span>
-        </div>` : ''}
       <div class="member-card side-${effSide}" data-member-card="${m.id}">
         ${avatarHtml(m, effSide, '', avUrl)}
         <div class="member-info">
