@@ -764,27 +764,38 @@ export function createGenealogyController(ctx) {
       });
     });
 
-    // Kéo thả sắp xếp thứ tự con: ghi order 1..n vào hồ sơ từng con
-    let dragChildId = 0;
+    // Kéo thả sắp xếp thứ tự con: các dòng khác tự dồn nhường chỗ theo vị trí kéo,
+    // thả ra ghi order 1..n vào hồ sơ từng con
+    let dragRow = null;
     modal.body.querySelectorAll('[data-drag-child]').forEach(row => {
+      row.style.transition = 'transform .18s ease, opacity .18s ease';
       row.addEventListener('dragstart', (e) => {
-        dragChildId = Number(row.getAttribute('data-drag-child'));
+        dragRow = row;
         e.dataTransfer.effectAllowed = 'move';
+        requestAnimationFrame(() => { row.style.opacity = '0.45'; });
       });
-      row.addEventListener('dragover', (e) => { e.preventDefault(); row.style.outline = '2px solid var(--accent)'; });
-      row.addEventListener('dragleave', () => { row.style.outline = ''; });
-      row.addEventListener('drop', async (e) => {
+      row.addEventListener('dragover', (e) => {
         e.preventDefault();
-        row.style.outline = '';
-        const targetId = Number(row.getAttribute('data-drag-child'));
-        if (!dragChildId || dragChildId === targetId) return;
+        if (!dragRow || dragRow === row) return;
+        const rect = row.getBoundingClientRect();
+        const after = e.clientY > rect.top + rect.height / 2;
+        // Dồn các dòng khác lên/xuống nhường chỗ cho vị trí thả dự kiến
+        if (after && row.nextSibling !== dragRow) row.after(dragRow);
+        else if (!after && row.previousSibling !== dragRow) row.before(dragRow);
+      });
+      row.addEventListener('dragend', async () => {
+        if (!dragRow) return;
+        dragRow.style.opacity = '';
+        dragRow = null;
+        const orderedIds = [...modal.body.querySelectorAll('[data-drag-child]')]
+          .map(r => Number(r.getAttribute('data-drag-child')));
         const kids = Family.childrenOf(ctx.state.members, m.id);
-        const from = kids.findIndex(k => k.id === dragChildId);
-        const to = kids.findIndex(k => k.id === targetId);
-        if (from < 0 || to < 0) return;
-        const [movedKid] = kids.splice(from, 1);
-        kids.splice(to, 0, movedKid);
-        kids.forEach((k, i) => { k.order = i + 1; });
+        const before = kids.map(k => k.id).join(',');
+        if (orderedIds.join(',') === before) return;
+        orderedIds.forEach((id, i) => {
+          const kid = ctx.state.members.find(x => x.id === id);
+          if (kid) kid.order = i + 1;
+        });
         await Storage.saveMembers(ctx.state.members);
         toast('Đã sắp xếp lại thứ tự con, danh xưng tự cập nhật');
         modal.close(); ctx.render(); openMemberProfile(m.id);
