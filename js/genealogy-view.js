@@ -195,6 +195,33 @@ export function createGenealogyController(ctx) {
         });
         if (!inGen.length) continue;
         inGen.sort((a, b) => ((a.order || 9999) - (b.order || 9999)) || a.name.localeCompare(b.name, 'vi'));
+        // Vợ xếp ngay sau chồng (trừ vợ/chồng cũ đã ly dị)
+        inGen.forEach(m => { m._afterHusband = false; });
+        const orderedGen = [];
+        const emitted = new Set();
+        const inGenIds = new Set(inGen.map(m => m.id));
+        const wivesOf = (husband) => Family.allSpousesOf(members, husband)
+          .filter(sp => sp.gender === 'Nữ' && inGenIds.has(sp.id)
+            && !Family.isDivorcedPair(husband, sp));
+        for (const m of inGen) {
+          if (emitted.has(m.id)) continue;
+          if (m.gender === 'Nữ') {
+            const husband = Family.allSpousesOf(members, m)
+              .find(sp => sp.gender === 'Nam' && inGenIds.has(sp.id)
+                && !Family.isDivorcedPair(m, sp));
+            if (husband && !emitted.has(husband.id)) continue; // chờ xếp sau chồng
+          }
+          orderedGen.push(m); emitted.add(m.id);
+          if (m.gender === 'Nam') {
+            for (const wife of wivesOf(m)) {
+              if (!emitted.has(wife.id)) {
+                wife._afterHusband = true;
+                orderedGen.push(wife); emitted.add(wife.id);
+              }
+            }
+          }
+        }
+        for (const m of inGen) if (!emitted.has(m.id)) orderedGen.push(m);
 
         const isCol = !q && collapsedGens.has(g);
         html += `
@@ -205,7 +232,7 @@ export function createGenealogyController(ctx) {
               <span class="gen-toggle-lbl">${isCol ? '▸ Mở' : '▾ Thu gọn'}</span>
             </button>
             <div class="gen-body">
-              ${inGen.map(m => renderMemberCard(m, sides.get(m.id) || m.side)).join('')}
+              ${orderedGen.map(m => renderMemberCard(m, sides.get(m.id) || m.side)).join('')}
             </div>
           </div>
         `;
@@ -277,7 +304,8 @@ export function createGenealogyController(ctx) {
     }
 
     return `
-      <div class="member-card side-${effSide}" data-member-card="${m.id}">
+      <div class="member-card side-${effSide}" data-member-card="${m.id}" ${m._afterHusband ? 'style="margin-left:22px;border-left-width:5px"' : ''}>
+        ${m._afterHusband ? '<span title="Vợ" style="color:var(--gold);font-size:17px;font-weight:800;flex-shrink:0">⚭</span>' : ''}
         ${avatarHtml(m, effSide, '', avUrl)}
         <div class="member-info">
           <div class="member-name-row">
