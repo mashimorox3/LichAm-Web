@@ -542,6 +542,18 @@ export function createGenealogyController(ctx) {
         </div>
       </section>
 
+      <section class="decorated-card">
+        <div class="sec-hdr">
+          <span style="color:var(--accent);width:19px;height:19px">${ICONS.edit}</span>
+          <div class="sec-hdr-title">Đồng bộ kiểu viết tên</div>
+        </div>
+        <div style="font-size:12.5px;color:var(--text-secondary);margin:6px 0 10px">Áp dụng cho tên của toàn bộ ${members.length} thành viên gia phả.</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button type="button" class="btn-pill primary" id="btn-name-upper">IN HOA TOÀN BỘ</button>
+          <button type="button" class="btn-pill" id="btn-name-title">In Hoa Chữ Cái Đầu</button>
+        </div>
+      </section>
+
       <section class="decorated-card accent-crimson">
         <div class="sec-hdr">
           <span style="color:var(--crimson);width:19px;height:19px">${ICONS.incense}</span>
@@ -586,6 +598,16 @@ export function createGenealogyController(ctx) {
     host.querySelectorAll('[data-ov-member]').forEach(el => {
       el.addEventListener('click', () => openMemberProfile(Number(el.getAttribute('data-ov-member'))));
     });
+    const syncNameCase = async (upper) => {
+      for (const m of ctx.state.members) {
+        m.name = upper ? m.name.trim().replace(/\s+/g, ' ').toUpperCase() : Family.titleCase(m.name);
+      }
+      await Storage.saveMembers(ctx.state.members);
+      toast(upper ? 'Đã đồng bộ tên thành IN HOA' : 'Đã đồng bộ tên thành In Hoa Chữ Cái Đầu');
+      ctx.render();
+    };
+    host.querySelector('#btn-name-upper')?.addEventListener('click', () => syncNameCase(true));
+    host.querySelector('#btn-name-title')?.addEventListener('click', () => syncNameCase(false));
     host.querySelector('#btn-ov-edit-clan')?.addEventListener('click', openClanEditor);
     host.querySelector('#btn-pick-self')?.addEventListener('click', openPickSelfModal);
   }
