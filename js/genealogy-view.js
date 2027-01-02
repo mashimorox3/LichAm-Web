@@ -818,8 +818,12 @@ export function createGenealogyController(ctx) {
           if (kid) kid.order = i + 1;
         });
         await Storage.saveMembers(ctx.state.members);
+        // Cập nhật nhãn tại chỗ, hộp hồ sơ giữ nguyên không nháy
+        modal.body.querySelectorAll('[data-drag-child]').forEach((r, i) => {
+          const roleEl = r.querySelector('.rel-role');
+          if (roleEl) roleEl.textContent = `Con thứ ${i + 1}`;
+        });
         toast('Đã sắp xếp lại thứ tự con, danh xưng tự cập nhật');
-        modal.close(); ctx.render(); openMemberProfile(m.id);
       });
     });
 
@@ -1053,6 +1057,7 @@ export function createGenealogyController(ctx) {
         await Storage.saveMembers(ctx.state.members);
         toast(existing ? 'Đã lưu hồ sơ thành viên' : 'Đã thêm thành viên mới');
         close(); ctx.render();
+        openMemberProfile(m.id, true);
       }
     });
 
