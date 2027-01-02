@@ -767,6 +767,7 @@ export function createGenealogyController(ctx) {
     // Kéo thả sắp xếp thứ tự con: các dòng khác tự dồn nhường chỗ theo vị trí kéo,
     // thả ra ghi order 1..n vào hồ sơ từng con
     let dragRow = null;
+    let suppressChildClickUntil = 0;
     modal.body.querySelectorAll('[data-drag-child]').forEach(row => {
       row.style.transition = 'transform .18s ease, opacity .18s ease';
       row.addEventListener('dragstart', (e) => {
@@ -784,6 +785,7 @@ export function createGenealogyController(ctx) {
         else if (!after && row.previousSibling !== dragRow) row.before(dragRow);
       });
       row.addEventListener('dragend', async () => {
+        suppressChildClickUntil = Date.now() + 400;
         if (!dragRow) return;
         dragRow.style.opacity = '';
         dragRow = null;
@@ -804,6 +806,7 @@ export function createGenealogyController(ctx) {
 
     modal.body.querySelectorAll('[data-jump-member]').forEach(row => {
       row.addEventListener('click', () => {
+        if (Date.now() < suppressChildClickUntil) return;
         const id = Number(row.getAttribute('data-jump-member'));
         modal.close();
         openMemberProfile(id);
