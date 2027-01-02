@@ -548,6 +548,18 @@ export function normalizeRelationships(members) {
     if (!m.spouseId && m.extraSpouseIds.length) m.spouseId = m.extraSpouseIds.shift();
     m.extraSpouseIds = [...new Set(m.extraSpouseIds)].filter(id => id !== m.spouseId);
   }
+  // Mọi nhóm con đều có thứ tự rõ ràng 1..n để phân định Anh/Em,
+  // giữ nguyên thứ tự đã sắp xếp, nhóm chưa có thì theo năm sinh/tên.
+  const parentIds = new Set();
+  for (const m of members) {
+    if (m.fatherId) parentIds.add(m.fatherId);
+    if (m.motherId) parentIds.add(m.motherId);
+  }
+  const assigned = new Set();
+  for (const pid of parentIds) {
+    const kids = childrenOf(members, pid).filter(k => !assigned.has(k.id));
+    kids.forEach((k, i) => { k.order = i + 1; assigned.add(k.id); });
+  }
   return members;
 }
 

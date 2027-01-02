@@ -26,6 +26,8 @@ export function createGenealogyController(ctx) {
   let branchFilter = '';
   let query = '';
   let highlightMemberId = 0;
+  const profileStack = [];
+  let listScrollY = 0;
   let kinshipA = 0;
   let kinshipB = 0;
   const collapsedGens = new Set();
@@ -617,7 +619,8 @@ export function createGenealogyController(ctx) {
 
   // ==================== MEMBER PROFILE, EDIT, LINK, AI (v1.6.0 exact) ====================
 
-  function openMemberProfile(memberId) {
+  function openMemberProfile(memberId, fromJump = false) {
+    if (!fromJump) { profileStack.length = 0; listScrollY = window.scrollY; }
     const members = ctx.state.members;
     const map = Family.byId(members);
     const m = map.get(memberId);
@@ -731,6 +734,22 @@ export function createGenealogyController(ctx) {
         </div>
       `,
       footerButtons: [
+        ...(profileStack.length ? [{
+          label: '← Quay lại hồ sơ trước',
+          onClick({ close }) {
+            const prevId = profileStack.pop();
+            close();
+            openMemberProfile(prevId, true);
+          }
+        }] : []),
+        {
+          label: 'Đóng',
+          onClick({ close }) {
+            profileStack.length = 0;
+            close();
+            requestAnimationFrame(() => window.scrollTo(0, listScrollY));
+          }
+        },
         {
           label: 'Chỉnh sửa',
           variant: 'primary',
@@ -808,8 +827,9 @@ export function createGenealogyController(ctx) {
       row.addEventListener('click', () => {
         if (Date.now() < suppressChildClickUntil) return;
         const id = Number(row.getAttribute('data-jump-member'));
+        profileStack.push(m.id);
         modal.close();
-        openMemberProfile(id);
+        openMemberProfile(id, true);
       });
     });
 
