@@ -13,9 +13,9 @@ import * as Storage from './storage.js';
 
 const CARD_W = 172;
 const CARD_H = 90;
-const SPOUSE_GAP = 16;
-const H_GAP = 14;
-const V_GAP = 38;
+const SPOUSE_GAP = 28;
+const H_GAP = 22;
+const V_GAP = 46;
 const RAIL_W = 82;
 const TOP_PAD = 24;
 
@@ -142,11 +142,7 @@ function buildForest(visible) {
 
   const measure = (n) => {
     n.children.sort((a, b) => {
-      if (n.spouses.length > 1) {
-        const sa = spouseIndexOf(n, a);
-        const sb = spouseIndexOf(n, b);
-        if (sa !== sb) return sa - sb;
-      }
+      // Anh -> em theo thứ tự con, trái qua phải, kể cả khác mẹ
       const oa = a.member.order > 0 ? a.member.order : 9999;
       const ob = b.member.order > 0 ? b.member.order : 9999;
       if (oa !== ob) return oa - ob;
